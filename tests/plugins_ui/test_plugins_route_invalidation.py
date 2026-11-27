@@ -71,10 +71,10 @@ def test_per_agent_toggle_invalidates_the_registry_immediately(
     """The toggle path must drop the cache, so a plugin removed from disk
     disappears at once instead of after the TTL."""
     registry = _registry(plugin_root, fake_client)
-    assert len(registry.entries("system")) == 1
+    assert len(registry.entries("rita-x")) == 1
     monkeypatch.setattr(plugin_registry, "_default_registry", registry)
 
-    session_state.update({"agent_id": "system"})
+    session_state.update({"agent_id": "rita-x"})
     _stub_layout(monkeypatch)
     monkeypatch.setattr(plugins, "get_settings", lambda *a, **k: ({}, {}))
     monkeypatch.setattr(plugins, "show_overlay_spinner", lambda *a, **k: _Spinner())
@@ -107,8 +107,55 @@ def test_per_agent_toggle_invalidates_the_registry_immediately(
 
     plugins.manage_plugin.__wrapped__("cat_batch", [])
 
-    assert toggled == [("cat_batch", "system")]
-    assert registry.entries("system") == []
+    assert toggled == [("cat_batch", "rita-x")]
+    assert registry.entries("rita-x") == []
+
+
+def test_system_manage_uses_admin_endpoints(monkeypatch, session_state) -> None:
+    """With ``system`` selected the dialog must stay on the system endpoints:
+    the per-agent ones have no object for that scope and answer 500."""
+    invalidated = []
+    monkeypatch.setattr(
+        plugins, "_invalidate_plugin_ui", lambda agent_id=None: invalidated.append(agent_id)
+    )
+    monkeypatch.setattr(plugins, "get_settings", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(plugins, "show_overlay_spinner", lambda *a, **k: _Spinner())
+    _stub_layout(monkeypatch)
+    session_state["agent_id"] = "system"
+
+    toggled = []
+
+    class _Plugins:
+        @staticmethod
+        def get_available_plugins(*_args, **_kwargs):
+            raise AssertionError("per-agent call with system")
+
+    class _Admins:
+        @staticmethod
+        def get_available_plugins(plugin_name=None):
+            return SimpleNamespace(
+                installed=[SimpleNamespace(id="cat_batch", local_info={"active": True})]
+            )
+
+        @staticmethod
+        def get_plugin_settings(plugin_id):
+            return {}
+
+        @staticmethod
+        def put_toggle_plugin(plugin_id):
+            toggled.append(plugin_id)
+
+    class _Client:
+        def __init__(self, *_args, **_kwargs):
+            self.plugins = _Plugins()
+            self.admins = _Admins()
+
+    monkeypatch.setattr(plugins, "GrinningCatClient", _Client)
+
+    plugins.manage_plugin.__wrapped__("cat_batch", [])
+
+    assert toggled == ["cat_batch"]
+    assert invalidated == [None]
 
 
 def test_system_toggle_invalidates_every_agent(monkeypatch, session_state) -> None:

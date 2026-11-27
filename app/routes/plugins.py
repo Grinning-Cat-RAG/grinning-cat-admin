@@ -398,11 +398,15 @@ def manage_plugin(plugin_id: str, untoggling_plugins_ids: List[str]):
     if not (agent_id := st.session_state.get("agent_id")):
         return
 
+    is_system = agent_id == DEFAULT_SYSTEM_KEY
     client = GrinningCatClient(build_client_configuration())
 
     # fetch the plugin
     try:
-        r = client.plugins.get_available_plugins(agent_id, plugin_id)
+        if is_system:
+            r = client.admins.get_available_plugins(plugin_name=plugin_id)
+        else:
+            r = client.plugins.get_available_plugins(agent_id, plugin_id)
         plugins_active = [r for r in r.installed if r.local_info and r.local_info.get("active")]
         is_plugin_active = any(plugin.id == plugin_id for plugin in plugins_active)
     except Exception as e:
@@ -413,7 +417,15 @@ def manage_plugin(plugin_id: str, untoggling_plugins_ids: List[str]):
     st.header(f"Manage Plugin: {plugin_id}")
 
     plugin_settings = {}
-    if is_plugin_active:
+    if is_system:
+        try:
+            # CAT has no system-level settings writer: show the defaults read-only
+            system_settings = client.admins.get_plugin_settings(plugin_id)
+            with st.expander("Plugin's default configuration", icon="⚙️"):
+                st.json(get_settings(system_settings, is_selected=False)[0])
+        except Exception as e:
+            st.error(f"Error fetching plugin settings: {e}")
+    elif is_plugin_active:
         try:
             plugin_settings, plugin_types = get_settings(
                 client.plugins.get_plugin_settings(plugin_id, agent_id),
@@ -465,8 +477,12 @@ You have to activate the plugin before managing its settings.""")
         if plugin_id not in untoggling_plugins_ids and st.button(f"{'Untoggle' if is_plugin_active else 'Toggle'} Plugin"):
             spinner_container = show_overlay_spinner(f"{'Untoggling' if is_plugin_active else 'Toggling'} plugin...")
             try:
-                client.plugins.put_toggle_plugin(plugin_id, agent_id)
-                _invalidate_plugin_ui(agent_id)
+                if is_system:
+                    client.admins.put_toggle_plugin(plugin_id)
+                    _invalidate_plugin_ui(None)
+                else:
+                    client.plugins.put_toggle_plugin(plugin_id, agent_id)
+                    _invalidate_plugin_ui(agent_id)
                 st.session_state["toast"] = {
                     "message": f"Plugin {plugin_id} {'untoggled' if is_plugin_active else 'toggled'} successfully!",
                     "icon": "✅",
@@ -481,7 +497,7 @@ You have to activate the plugin before managing its settings.""")
             st.rerun()
 
     with col2:
-        if is_plugin_active and plugin_settings and st.button("Reset Plugin"):
+        if not is_system and is_plugin_active and plugin_settings and st.button("Reset Plugin"):
             spinner_container = show_overlay_spinner("Resetting the plugin to the factory status...")
             try:
                 client.plugins.post_plugin_reset_settings(plugin_id, agent_id)

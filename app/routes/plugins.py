@@ -417,7 +417,7 @@ def manage_plugin(plugin_id: str, untoggling_plugins_ids: List[str]):
     st.header(f"Manage Plugin: {plugin_id}")
 
     plugin_settings = {}
-    if is_system:
+    if is_system and is_plugin_active:
         try:
             # CAT has no system-level settings writer: show the defaults read-only
             system_settings = client.admins.get_plugin_settings(plugin_id)
@@ -425,6 +425,10 @@ def manage_plugin(plugin_id: str, untoggling_plugins_ids: List[str]):
                 st.json(get_settings(system_settings, is_selected=False)[0])
         except Exception as e:
             st.error(f"Error fetching plugin settings: {e}")
+    elif is_system:
+        # an inactive system plugin has no settings document (CAT answers 404)
+        st.warning("""This plugin is not currently active for the selected agent.
+You have to activate the plugin before managing its settings.""")
     elif is_plugin_active:
         try:
             plugin_settings, plugin_types = get_settings(

@@ -158,6 +158,54 @@ def test_system_manage_uses_admin_endpoints(monkeypatch, session_state) -> None:
     assert invalidated == [None]
 
 
+def test_system_manage_inactive_plugin_skips_the_settings_read(
+    monkeypatch, session_state
+) -> None:
+    """An inactive system plugin has no settings document (CAT answers 404):
+    the dialog must warn instead of calling the settings endpoint."""
+    warnings = []
+    errors = []
+    monkeypatch.setattr(plugins, "get_settings", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(plugins, "show_overlay_spinner", lambda *a, **k: _Spinner())
+    _stub_layout(monkeypatch)
+    monkeypatch.setattr(st, "button", lambda *a, **k: False)
+    monkeypatch.setattr(st, "warning", lambda *a, **k: warnings.append(a))
+    monkeypatch.setattr(st, "error", lambda *a, **k: errors.append(a))
+    session_state["agent_id"] = "system"
+
+    settings_reads = []
+
+    class _Plugins:
+        @staticmethod
+        def get_available_plugins(*_args, **_kwargs):
+            raise AssertionError("per-agent call with system")
+
+    class _Admins:
+        @staticmethod
+        def get_available_plugins(plugin_name=None):
+            return SimpleNamespace(
+                installed=[SimpleNamespace(id="cat_batch", local_info={"active": False})]
+            )
+
+        @staticmethod
+        def get_plugin_settings(plugin_id):
+            settings_reads.append(plugin_id)
+            raise AssertionError("settings read for an inactive system plugin")
+
+    class _Client:
+        def __init__(self, *_args, **_kwargs):
+            self.plugins = _Plugins()
+            self.admins = _Admins()
+
+    monkeypatch.setattr(plugins, "GrinningCatClient", _Client)
+
+    plugins.manage_plugin.__wrapped__("cat_batch", [])
+
+    assert settings_reads == []
+    assert warnings
+    assert errors == []
+
+
 def test_system_toggle_invalidates_every_agent(monkeypatch, session_state) -> None:
     calls = []
     monkeypatch.setattr(

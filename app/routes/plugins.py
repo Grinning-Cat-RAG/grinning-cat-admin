@@ -192,7 +192,10 @@ def _list_plugins(cookie_me: Dict):
     search_query = st.text_input("Search plugins", "")
 
     client = GrinningCatClient(build_client_configuration())
-    _list_plugins_agents(client, search_query, cookie_me)
+    if st.session_state.get("agent_id") == DEFAULT_SYSTEM_KEY:
+        _list_plugins_admins(client, search_query, cookie_me)
+    else:
+        _list_plugins_agents(client, search_query, cookie_me)
 
 
 def _list_plugins_agents(client: GrinningCatClient, search_query: str, cookie_me: Dict):

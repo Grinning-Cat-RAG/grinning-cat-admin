@@ -156,21 +156,21 @@ plugin's Python inside CAT. Only mount plugin directories you control.
 pytest tests/plugins_ui
 ```
 
-## Batch maintenance moved to the `cat_batch` plugin
+## Batch maintenance moved to the `cat_bulk_actions` plugin
 
-Batch agent configuration (dump, diff, plan, apply, reload, restore) and ingestion reindexing now live in the [`cat_batch`](https://github.com/DEH-RAG/cat-batch) plugin. The old `scripts/batch_agent_update.py` in this repository and `scripts/reindex_ingestion.py` in the core are gone; both are replaced by the plugin's `/custom/batch/v1/*` endpoints and by its thin operator CLIs.
+Batch agent configuration (dump, diff, plan, apply, reload, restore) and ingestion reindexing now live in the [`cat_bulk_actions`](https://github.com/DEH-RAG/cat-bulk-actions) plugin. The old `scripts/batch_agent_update.py` in this repository and `scripts/reindex_ingestion.py` in the core are gone; both are replaced by the plugin's `/custom/bulk/v1/*` endpoints and by its thin operator CLIs.
 
-All routes live under `/custom/batch/v1` (`/dump`, `/diff`, `/plan`, `/apply`, `/reload`, `/restore`, `/reingest`, `/jobs`, `/job`, `/job/cancel`) and require `AuthResource.SYSTEM` credentials. Long-running actions run as durable jobs, and every write needs a confirmed plan token; the plugin README documents the error model and the plan/confirm/idempotency flow.
+All routes live under `/custom/bulk/v1` (`/dump`, `/diff`, `/plan`, `/apply`, `/reload`, `/restore`, `/reingest`, `/jobs`, `/job`, `/job/cancel`) and require `AuthResource.SYSTEM` credentials. Long-running actions run as durable jobs, and every write needs a confirmed plan token; the plugin README documents the error model and the plan/confirm/idempotency flow.
 
 The same operations are available inside a running container through the plugin's scripts directory (not executable, so call the interpreter):
 
 ```bash
 # batch agent configuration: dry run by default, exit 2 without --yes
-docker exec <container> python /app/cat/plugins/cat_batch/scripts/batch_agent_update.py \
+docker exec <container> python /app/cat/plugins/cat_bulk_actions/scripts/batch_agent_update.py \
   --agent <substring> --metadata label=production
 
 # ingestion reindexing: dry run by default, exit 2 without --yes
-docker exec <container> python /app/cat/plugins/cat_batch/scripts/reindex_ingestion.py \
+docker exec <container> python /app/cat/plugins/cat_bulk_actions/scripts/reindex_ingestion.py \
   --agent <id|substring> --all
 ```
 

@@ -554,6 +554,46 @@ def test_render_code_field_first_run_default_does_not_create_state(monkeypatch):
     assert "qa" not in fake_st.session_state
 
 
+def test_render_code_field_first_run_renders_syntax_help(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"type": "", "id": "", "text": ""}]
+
+    render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert fake_st.expanders and fake_st.expanders[0].title == "Syntax help: YAML"
+    assert any("Ctrl+Space" in text for text in fake_st.markdowns)
+
+
+def test_render_code_field_real_event_shows_only_the_new_error(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    current = "a: [\n"
+    new_text = "a: 1\n  b: 2\n"
+    fake_st.session_state["qa"] = current
+    component.responses = [event(new_text)]
+    _, old_message = validate_yaml(current, None)
+    _, new_message = validate_yaml(new_text, None)
+    assert old_message and new_message and old_message != new_message
+
+    result = render_code_field("yaml", "", key="qa")
+
+    assert result == new_text
+    assert fake_st.errors == [new_message]
+
+
+def test_render_code_field_no_change_shows_only_the_old_error(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    current = "a: [\n"
+    fake_st.session_state["qa"] = current
+    component.responses = [{"type": "", "id": "", "text": ""}]
+    _, old_message = validate_yaml(current, None)
+    assert old_message
+
+    result = render_code_field("yaml", "", key="qa")
+
+    assert result == current
+    assert fake_st.errors == [old_message]
+
+
 @pytest.mark.parametrize(
     "response",
     [

@@ -466,9 +466,11 @@ def render_code_field(
     ``{"type": "", "id": "", "text": ""}`` before the frontend has sent
     anything: a response without a real event (non-dict, or empty ``type`` or
     ``id``) is "no change" and never overwrites the state. Only a real event
-    updates the text; ``""`` from a real event is a deliberate clear. When the
-    component cannot be imported or raises, a plain ``st.text_area`` keeps the
-    field usable.
+    updates the text; ``""`` from a real event is a deliberate clear. Exactly
+    one error is shown per render: the current-text error on a no-change run,
+    the new-text error on a real event. The syntax help renders on every run.
+    When the component cannot be imported or raises, a plain ``st.text_area``
+    keeps the field usable.
     """
     import streamlit as st
 
@@ -479,8 +481,6 @@ def render_code_field(
         annotations, message = validate_json(current, schema, allow_extra=allow_extra)
     else:
         annotations, message = [], None
-    if message:
-        st.error(message)
     merged = merge_completions(
         schema_to_completions(schema, document_keys=document_keys(current)),
         STATIC_COMPLETIONS[language],
@@ -508,12 +508,16 @@ def render_code_field(
         text = st.text_area(label or key, value=current, height=150, key=key, help=help)
         st.caption("Plain text editor: the code editor component is unavailable.")
         return text
-    if not isinstance(response, dict):
-        return current
-    if not response.get("type") or not response.get("id"):
-        return current
-    text = response.get("text")
-    if not isinstance(text, str):
+    no_change = (
+        not isinstance(response, dict)
+        or not response.get("type")
+        or not response.get("id")
+    )
+    text = response.get("text") if isinstance(response, dict) else None
+    if no_change or not isinstance(text, str):
+        if message:
+            st.error(message)
+        render_syntax_help(language)
         return current
     if language == "yaml":
         annotations, message = validate_yaml(text, schema, allow_extra=allow_extra)

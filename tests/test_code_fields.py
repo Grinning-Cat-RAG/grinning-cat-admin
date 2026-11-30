@@ -464,6 +464,11 @@ def install_fakes(monkeypatch, *, text_area_value=""):
     return fake_st, component
 
 
+def event(text, *, type_="debounce", id_="abc"):
+    """Build a real component event (non-empty type and id)."""
+    return {"type": type_, "id": id_, "text": text}
+
+
 def test_render_syntax_help_renders_expander_and_cheat_sheet(monkeypatch):
     fake_st = FakeStreamlit()
     monkeypatch.setitem(sys.modules, "streamlit", fake_st)
@@ -494,7 +499,7 @@ def test_render_syntax_help_yaml_mentions_mappings_and_indentation(monkeypatch):
 
 def test_render_code_field_happy_path(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": "a: 1\n"}]
+    component.responses = [event("a: 1\n")]
     schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
 
     result = render_code_field("yaml", "a: 1\n", key="qa", schema=schema, height=[10, 30])
@@ -517,7 +522,7 @@ def test_render_code_field_happy_path(monkeypatch):
 
 def test_render_code_field_json_happy_path(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": '{"owner": "rita"}'}]
+    component.responses = [event('{"owner": "rita"}')]
     schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
 
     result = render_code_field("json", '{"owner": "rita"}', key="qa", schema=schema)
@@ -528,10 +533,49 @@ def test_render_code_field_json_happy_path(monkeypatch):
     assert component.calls[0]["lang"] == "json"
 
 
-def test_render_code_field_accepts_empty_text_as_a_clear(monkeypatch):
+def test_render_code_field_first_run_default_is_not_a_clear(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
     fake_st.session_state["qa"] = "a: 1\n"
-    component.responses = [{"text": ""}]
+    component.responses = [{"type": "", "id": "", "text": ""}]
+
+    result = render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert result == "a: 1\n"
+    assert fake_st.session_state["qa"] == "a: 1\n"
+
+
+def test_render_code_field_first_run_default_does_not_create_state(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"type": "", "id": "", "text": ""}]
+
+    result = render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert result == "a: 1\n"
+    assert "qa" not in fake_st.session_state
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"type": "debounce", "id": "", "text": "a: 2\n"},
+        {"type": "", "id": "abc", "text": "a: 2\n"},
+    ],
+)
+def test_render_code_field_requires_both_type_and_id(monkeypatch, response):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: 1\n"
+    component.responses = [response]
+
+    result = render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert result == "a: 1\n"
+    assert fake_st.session_state["qa"] == "a: 1\n"
+
+
+def test_render_code_field_real_event_clears_text(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: 1\n"
+    component.responses = [event("")]
 
     result = render_code_field("yaml", "a: 1\n", key="qa")
 
@@ -539,7 +583,19 @@ def test_render_code_field_accepts_empty_text_as_a_clear(monkeypatch):
     assert fake_st.session_state["qa"] == ""
 
 
-@pytest.mark.parametrize("response", [None, "text", 42, ["x"], {"text": None}, {"text": 7}])
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        "text",
+        42,
+        ["x"],
+        {"text": None},
+        {"text": 7},
+        {"type": "debounce", "id": "abc", "text": None},
+        {"type": "debounce", "id": "abc", "text": 7},
+    ],
+)
 def test_render_code_field_ignores_non_dict_or_non_text_response(monkeypatch, response):
     fake_st, component = install_fakes(monkeypatch)
     fake_st.session_state["qa"] = "a: 1\n"
@@ -551,9 +607,38 @@ def test_render_code_field_ignores_non_dict_or_non_text_response(monkeypatch, re
     assert fake_st.session_state["qa"] == "a: 1\n"
 
 
+@pytest.mark.parametrize("response", [None, {"type": "", "id": "", "text": ""}])
+def test_render_code_field_invalid_initial_text_shows_error_on_first_render(monkeypatch, response):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: [\n"
+    component.responses = [response]
+
+    result = render_code_field("yaml", "", key="qa")
+
+    assert result == "a: [\n"
+    assert fake_st.session_state["qa"] == "a: [\n"
+    assert fake_st.errors
+    assert component.calls[0]["props"]["annotations"]
+
+
+def test_render_code_field_no_change_rerun_does_not_duplicate_error(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: [\n"
+    component.responses = [{"type": "", "id": "", "text": ""}, {"type": "", "id": "", "text": ""}]
+
+    first = render_code_field("yaml", "", key="qa")
+    assert first == "a: [\n"
+    assert len(fake_st.errors) == 1
+
+    second = render_code_field("yaml", "", key="qa")
+    assert second == "a: [\n"
+    assert len(fake_st.errors) == 2  # one per render, never two in the same render
+    assert fake_st.session_state["qa"] == "a: [\n"
+
+
 def test_render_code_field_yaml_without_schema_still_reports_syntax(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": "a: [\n"}]
+    component.responses = [event("a: [\n")]
 
     result = render_code_field("yaml", "", key="qa", schema=None)
 
@@ -565,7 +650,7 @@ def test_render_code_field_yaml_without_schema_still_reports_syntax(monkeypatch)
 
 def test_render_code_field_invalid_yaml_with_schema_keeps_text(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": "active_plugins: foo\n"}]
+    component.responses = [event("active_plugins: foo\n")]
     schema = {"type": "object", "properties": {"active_plugins": {"type": "object"}}}
 
     result = render_code_field("yaml", "", key="qa", schema=schema)
@@ -578,7 +663,7 @@ def test_render_code_field_invalid_yaml_with_schema_keeps_text(monkeypatch):
 
 def test_render_code_field_invalid_json_with_schema_keeps_text(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": '{"a": }'}]
+    component.responses = [event('{"a": }')]
     schema = {"type": "object", "properties": {"a": {"type": "string"}}}
 
     result = render_code_field("json", "", key="qa", schema=schema)
@@ -618,20 +703,20 @@ def test_render_code_field_falls_back_when_component_raises(monkeypatch):
     assert fake_st.captions
 
 
-def test_render_code_field_passes_previous_annotations(monkeypatch):
+def test_render_code_field_uses_fresh_annotations_not_stale_state(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    previous = [{"row": 0, "column": 0, "text": "boom", "type": "error"}]
-    fake_st.session_state["qa::annotations"] = previous
-    component.responses = [{"text": "a: 1\n"}]
+    fake_st.session_state["qa"] = "a: 1\n"
+    fake_st.session_state["qa::annotations"] = [{"row": 9, "column": 9, "text": "stale", "type": "error"}]
+    component.responses = [{"type": "", "id": "", "text": ""}]
 
     render_code_field("yaml", "a: 1\n", key="qa")
 
-    assert component.calls[0]["props"]["annotations"] == previous
+    assert component.calls[0]["props"]["annotations"] == []
 
 
 def test_render_code_field_merges_caller_completions(monkeypatch):
     fake_st, component = install_fakes(monkeypatch)
-    component.responses = [{"text": "a: 1\n"}]
+    component.responses = [event("a: 1\n")]
 
     render_code_field("yaml", "a: 1\n", key="qa", completions=["custom_key"])
 

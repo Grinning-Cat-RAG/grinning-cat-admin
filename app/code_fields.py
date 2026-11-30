@@ -461,15 +461,26 @@ def render_code_field(
 
     ``value`` is the text to edit (callers serialize dict/list values). The
     current text lives in ``st.session_state[key]`` so a form rerun keeps the
-    user's edits; annotations for the gutter live under ``f"{key}::annotations"``
-    and lag one interaction by design. A non-dict response (a form rerun that
-    did not submit) leaves the state untouched. When the component cannot be
-    imported or raises, a plain ``st.text_area`` keeps the field usable.
+    user's edits. The current text is validated before rendering, so an invalid
+    document is diagnosed on the first run. The component returns a default
+    ``{"type": "", "id": "", "text": ""}`` before the frontend has sent
+    anything: a response without a real event (non-dict, or empty ``type`` or
+    ``id``) is "no change" and never overwrites the state. Only a real event
+    updates the text; ``""`` from a real event is a deliberate clear. When the
+    component cannot be imported or raises, a plain ``st.text_area`` keeps the
+    field usable.
     """
     import streamlit as st
 
     current = st.session_state.get(key, "" if value is None else str(value))
-    annotations = st.session_state.get(f"{key}::annotations", [])
+    if language == "yaml":
+        annotations, message = validate_yaml(current, schema, allow_extra=allow_extra)
+    elif language == "json":
+        annotations, message = validate_json(current, schema, allow_extra=allow_extra)
+    else:
+        annotations, message = [], None
+    if message:
+        st.error(message)
     merged = merge_completions(
         schema_to_completions(schema, document_keys=document_keys(current)),
         STATIC_COMPLETIONS[language],
@@ -498,6 +509,8 @@ def render_code_field(
         st.caption("Plain text editor: the code editor component is unavailable.")
         return text
     if not isinstance(response, dict):
+        return current
+    if not response.get("type") or not response.get("id"):
         return current
     text = response.get("text")
     if not isinstance(text, str):

@@ -255,3 +255,163 @@ def validate_json(
         if message is None:
             message = f"JSON line {row + 1}: {error.message}"
     return annotations, message
+
+
+# --- Schema-compiled completions and snippet skeletons -----------------------
+
+_SNIPPET_PLACEHOLDERS: dict[str, str] = {
+    "object": "{}",
+    "array": "[]",
+    "string": '""',
+    "integer": "0",
+    "number": "0",
+    "boolean": "false",
+    "null": "null",
+}
+
+
+def normalize_completions(items) -> list[dict]:
+    """Normalize a completion catalog to Ace's ``{caption, value, meta, score}``.
+
+    Accepts dicts or bare strings; a bare string becomes a caption/value pair.
+    Items without a non-empty caption are skipped, and ``None`` or empty input
+    yields ``[]`` instead of raising.
+    """
+    if not items:
+        return []
+    result: list[dict] = []
+    for item in items:
+        if isinstance(item, str):
+            caption = item
+            value = item
+            meta = ""
+            score = 0
+        elif isinstance(item, dict):
+            caption = item.get("caption")
+            value = item.get("value")
+            if not isinstance(value, str):
+                value = caption
+            meta = item.get("meta")
+            if not isinstance(meta, str):
+                meta = ""
+            score = item.get("score")
+            if not isinstance(score, int):
+                score = 0
+        else:
+            continue
+        if not isinstance(caption, str) or not caption:
+            continue
+        result.append({"caption": caption, "value": value, "meta": meta, "score": score})
+    return result
+
+
+def merge_completions(*groups) -> list[dict]:
+    """Concatenate normalized completion groups, deduping by caption.
+
+    The first occurrence wins, so callers pass the highest-priority group (the
+    schema) first.
+    """
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for group in groups:
+        for item in normalize_completions(group):
+            if item["caption"] in seen:
+                continue
+            seen.add(item["caption"])
+            merged.append(item)
+    return merged
+
+
+def _schema_property_meta(prop: dict) -> str:
+    """Return a property's description, falling back to its JSON type."""
+    description = prop.get("description")
+    if isinstance(description, str) and description:
+        return description
+    prop_type = prop.get("type")
+    if isinstance(prop_type, str) and prop_type:
+        return prop_type
+    return ""
+
+
+def schema_to_completions(
+    schema: dict | None,
+    *,
+    existing_keys=(),
+    document_keys=(),
+    schema_meta_prefix: str = "",
+) -> list[dict]:
+    """Compile a JSON schema plus live/document keys into Ace completions.
+
+    Schema-derived items (properties, then enum values) win over existing and
+    document keys on a caption collision. ``schema_meta_prefix`` labels the
+    schema-derived items so their origin is visible in the completion popup.
+    """
+    prefix = f"{schema_meta_prefix} " if schema_meta_prefix else ""
+    property_items: list[dict] = []
+    enum_items: list[dict] = []
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if isinstance(properties, dict):
+        for key, prop in properties.items():
+            if not isinstance(key, str) or not key:
+                continue
+            prop = prop if isinstance(prop, dict) else {}
+            property_items.append(
+                {
+                    "caption": key,
+                    "value": f"{key}: ",
+                    "meta": prefix + _schema_property_meta(prop),
+                    "score": 1000,
+                }
+            )
+            enum = prop.get("enum")
+            if isinstance(enum, list):
+                for option in enum:
+                    enum_items.append(
+                        {
+                            "caption": str(option),
+                            "value": str(option),
+                            "meta": prefix + "enum",
+                            "score": 900,
+                        }
+                    )
+    existing_items = [
+        {"caption": key, "value": f"{key}: ", "meta": "existing", "score": 800}
+        for key in existing_keys or ()
+        if isinstance(key, str) and key
+    ]
+    document_items: list[dict] = []
+    for entry in document_keys or ():
+        if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+            continue
+        key, path = entry
+        if not isinstance(key, str) or not key:
+            continue
+        document_items.append(
+            {"caption": key, "value": f"{key}: ", "meta": f"existing ({path})", "score": 800}
+        )
+    return merge_completions(property_items, enum_items, existing_items, document_items)
+
+
+def schema_to_snippet(schema: dict | None, name: str, *, language: str = "yaml") -> list[dict]:
+    """Build a one-item snippet skeleton with a line per required key.
+
+    The placeholder follows the property's JSON type; unknown or missing types
+    fall back to an empty string. ``language="json"`` quotes the keys.
+    """
+    required = schema.get("required") if isinstance(schema, dict) else None
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    properties = properties if isinstance(properties, dict) else {}
+    lines: list[str] = []
+    if isinstance(required, list):
+        for key in required:
+            if not isinstance(key, str) or not key:
+                continue
+            prop = properties.get(key)
+            prop = prop if isinstance(prop, dict) else {}
+            prop_type = prop.get("type")
+            placeholder = _SNIPPET_PLACEHOLDERS.get(prop_type, '""') if isinstance(prop_type, str) else '""'
+            if language == "json":
+                lines.append(f'"{key}": {placeholder}')
+            else:
+                lines.append(f"{key}: {placeholder}")
+    return [{"name": name, "code": "\n".join(lines)}]

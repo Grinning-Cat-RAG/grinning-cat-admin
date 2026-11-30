@@ -228,3 +228,159 @@ def test_validate_json_non_object_root_against_object_schema():
     annotations, _message = validate_json("[1]", schema)
     assert len(annotations) == 1
     assert annotations[0]["row"] == 0
+
+
+# --- Schema-compiled completions and snippet skeletons ------------------------
+
+from app.code_fields import (  # noqa: E402
+    merge_completions,
+    normalize_completions,
+    schema_to_completions,
+    schema_to_snippet,
+)
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "metadata": {"type": "object", "description": "Agent metadata"},
+        "active_plugins": {"type": "object"},
+        "mode": {"type": "string", "enum": ["fast", "slow"]},
+    },
+}
+
+
+def test_schema_to_completions_uses_description_then_type_as_meta():
+    items = schema_to_completions(SCHEMA)
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["metadata"] == {
+        "caption": "metadata",
+        "value": "metadata: ",
+        "meta": "Agent metadata",
+        "score": 1000,
+    }
+    assert by_caption["active_plugins"] == {
+        "caption": "active_plugins",
+        "value": "active_plugins: ",
+        "meta": "object",
+        "score": 1000,
+    }
+    assert by_caption["fast"] == {"caption": "fast", "value": "fast", "meta": "enum", "score": 900}
+    assert by_caption["slow"] == {"caption": "slow", "value": "slow", "meta": "enum", "score": 900}
+
+
+def test_schema_to_completions_merges_existing_and_document_keys():
+    items = schema_to_completions(
+        SCHEMA, existing_keys=["llm"], document_keys=[("owner", "metadata.owner")]
+    )
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["llm"] == {"caption": "llm", "value": "llm: ", "meta": "existing", "score": 800}
+    assert by_caption["owner"]["value"] == "owner: "
+    assert by_caption["owner"]["score"] == 800
+    assert "metadata.owner" in by_caption["owner"]["meta"]
+
+
+def test_schema_to_completions_dedupes_with_schema_winning():
+    items = schema_to_completions(SCHEMA, existing_keys=["active_plugins"])
+    matches = [item for item in items if item["caption"] == "active_plugins"]
+    assert len(matches) == 1
+    assert matches[0]["score"] == 1000
+
+
+def test_schema_to_completions_prefixes_schema_derived_meta():
+    items = schema_to_completions(SCHEMA, existing_keys=["llm"], schema_meta_prefix="schema")
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["metadata"]["meta"] == "schema Agent metadata"
+    assert by_caption["active_plugins"]["meta"] == "schema object"
+    assert by_caption["fast"]["meta"] == "schema enum"
+    assert by_caption["llm"]["meta"] == "existing"
+
+
+def test_schema_to_completions_empty_schema_returns_empty():
+    assert schema_to_completions({}) == []
+    assert schema_to_completions(None) == []
+    assert schema_to_completions({}, existing_keys=["llm"]) == [
+        {"caption": "llm", "value": "llm: ", "meta": "existing", "score": 800}
+    ]
+
+
+def test_schema_to_completions_tolerates_malformed_input():
+    assert schema_to_completions({"type": "object"}) == []
+    assert schema_to_completions({"properties": []}) == []
+    assert schema_to_completions({"properties": {"mode": {"enum": "fast"}}}) == [
+        {"caption": "mode", "value": "mode: ", "meta": "", "score": 1000}
+    ]
+    assert schema_to_completions(None, existing_keys=None, document_keys=None) == []
+
+
+def test_normalize_completions_accepts_strings_and_dicts():
+    items = normalize_completions(["foo", {"caption": "bar", "value": "bar"}])
+    assert items == [
+        {"caption": "foo", "value": "foo", "meta": "", "score": 0},
+        {"caption": "bar", "value": "bar", "meta": "", "score": 0},
+    ]
+
+
+def test_normalize_completions_never_raises_on_empty_input():
+    assert normalize_completions(None) == []
+    assert normalize_completions([]) == []
+    assert normalize_completions([{"value": "no-caption"}, "", None]) == []
+
+
+def test_merge_completions_dedupes_first_occurrence_wins():
+    merged = merge_completions([{"caption": "a", "value": "a"}], [{"caption": "a", "value": "b"}])
+    assert merged == [{"caption": "a", "value": "a", "meta": "", "score": 0}]
+
+
+def test_schema_to_snippet_yaml_has_one_line_per_required_key():
+    schema = {
+        "type": "object",
+        "required": ["a", "b"],
+        "properties": {"a": {"type": "string"}, "b": {"type": "boolean"}},
+    }
+    items = schema_to_snippet(schema, "skeleton")
+    assert len(items) == 1
+    assert items[0]["name"] == "skeleton"
+    assert "a:" in items[0]["code"]
+    assert "b:" in items[0]["code"]
+    assert items[0]["code"] == 'a: ""\nb: false'
+
+
+def test_schema_to_snippet_json_quotes_keys():
+    schema = {
+        "type": "object",
+        "required": ["a", "b"],
+        "properties": {"a": {"type": "string"}, "b": {"type": "boolean"}},
+    }
+    items = schema_to_snippet(schema, "skeleton", language="json")
+    assert '"a":' in items[0]["code"]
+    assert '"b":' in items[0]["code"]
+    assert items[0]["code"] == '"a": ""\n"b": false'
+
+
+def test_schema_to_snippet_placeholders_by_type():
+    schema = {
+        "type": "object",
+        "required": ["obj", "arr", "str", "int", "float", "bool", "nil", "unknown"],
+        "properties": {
+            "obj": {"type": "object"},
+            "arr": {"type": "array"},
+            "str": {"type": "string"},
+            "int": {"type": "integer"},
+            "float": {"type": "number"},
+            "bool": {"type": "boolean"},
+            "nil": {"type": "null"},
+            "unknown": {},
+        },
+    }
+    code = schema_to_snippet(schema, "skeleton")[0]["code"]
+    assert code == 'obj: {}\narr: []\nstr: ""\nint: 0\nfloat: 0\nbool: false\nnil: null\nunknown: ""'
+
+
+def test_schema_to_snippet_without_required_keys_is_empty():
+    assert schema_to_snippet({"type": "object"}, "skeleton") == [{"name": "skeleton", "code": ""}]
+    assert schema_to_snippet(None, "skeleton") == [{"name": "skeleton", "code": ""}]
+
+
+def test_schema_to_snippet_unknown_required_key_gets_empty_string_placeholder():
+    schema = {"type": "object", "required": ["ghost"], "properties": {}}
+    assert schema_to_snippet(schema, "skeleton")[0]["code"] == 'ghost: ""'

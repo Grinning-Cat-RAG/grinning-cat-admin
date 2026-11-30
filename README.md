@@ -151,6 +151,13 @@ plugin's Python inside CAT. Only mount plugin directories you control.
 pytest tests/plugins_ui
 ```
 
+### Code fields
+
+Settings fields that hold JSON or YAML render a shared code editor, and plugin
+pages can call `ctx.render_code_field(...)`. The contract lives in the core
+docs: [`#code-fields-jsonyaml`](https://github.com/Grinning-Cat-RAG/grinning-cat-core/blob/main/docs/plugins/plugin-ui/README.md#code-fields-jsonyaml).
+The link resolves once the core docs PR merges.
+
 ## Batch agent updates
 
 `scripts/batch_agent_update.py` updates many agents in one run. It selects agents by a case-insensitive substring of `agent_id` (or every non-system agent with `--all`), then applies LLM, plugin, metadata and factory-setting patches through the official SDK and REST API. Nothing is written unless you pass `--yes`: the default is a dry run that prints the plan and exits with code 2.

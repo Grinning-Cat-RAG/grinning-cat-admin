@@ -1,8 +1,18 @@
 """Tests for the shared JSON/YAML code-field helpers."""
 
+import sys
+import types
+
 import pytest
 
-from app.code_fields import CODE_LANGUAGES, SNIPPETS, STATIC_COMPLETIONS, language_for_format
+from app.code_fields import (
+    CODE_LANGUAGES,
+    SNIPPETS,
+    STATIC_COMPLETIONS,
+    language_for_format,
+    render_code_field,
+    render_syntax_help,
+)
 
 ALIASES = {
     "json": "json",
@@ -384,3 +394,247 @@ def test_schema_to_snippet_without_required_keys_is_empty():
 def test_schema_to_snippet_unknown_required_key_gets_empty_string_placeholder():
     schema = {"type": "object", "required": ["ghost"], "properties": {}}
     assert schema_to_snippet(schema, "skeleton")[0]["code"] == 'ghost: ""'
+
+
+# --- render_syntax_help and render_code_field ---------------------------------
+
+
+class _FakeExpander:
+    def __init__(self, title, icon=None):
+        self.title = title
+        self.icon = icon
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class FakeStreamlit:
+    """Minimal stand-in for the streamlit surface the renderer touches."""
+
+    def __init__(self, text_area_value=""):
+        self.session_state = {}
+        self.errors = []
+        self.captions = []
+        self.markdowns = []
+        self.expanders = []
+        self.text_area_calls = []
+        self._text_area_value = text_area_value
+
+    def text_area(self, label, value=None, height=None, key=None, help=None):
+        self.text_area_calls.append({"label": label, "value": value, "height": height, "key": key, "help": help})
+        return self._text_area_value
+
+    def error(self, message):
+        self.errors.append(message)
+
+    def caption(self, message):
+        self.captions.append(message)
+
+    def markdown(self, text):
+        self.markdowns.append(text)
+
+    def expander(self, title, icon=None):
+        expander = _FakeExpander(title, icon)
+        self.expanders.append(expander)
+        return expander
+
+
+class FakeComponent:
+    """Records code_editor kwargs and replays queued responses."""
+
+    def __init__(self):
+        self.calls = []
+        self.responses = []
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.responses.pop(0) if self.responses else None
+
+
+def install_fakes(monkeypatch, *, text_area_value=""):
+    fake_st = FakeStreamlit(text_area_value=text_area_value)
+    component = FakeComponent()
+    module = types.ModuleType("code_editor")
+    module.code_editor = component
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    monkeypatch.setitem(sys.modules, "code_editor", module)
+    return fake_st, component
+
+
+def test_render_syntax_help_renders_expander_and_cheat_sheet(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+
+    render_syntax_help("json")
+
+    assert len(fake_st.expanders) == 1
+    assert fake_st.expanders[0].title == "Syntax help: JSON"
+    assert fake_st.expanders[0].icon == ":material/help:"
+    joined = "\n".join(fake_st.markdowns)
+    assert "Ctrl+Space opens completions; snippets are available." in joined
+    assert "object" in joined.lower()
+    assert "array" in joined.lower()
+
+
+def test_render_syntax_help_yaml_mentions_mappings_and_indentation(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+
+    render_syntax_help("yaml")
+
+    assert fake_st.expanders[0].title == "Syntax help: YAML"
+    joined = "\n".join(fake_st.markdowns)
+    assert "mapping" in joined.lower()
+    assert "indentation" in joined.lower()
+    assert "Ctrl+Space" in joined
+
+
+def test_render_code_field_happy_path(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": "a: 1\n"}]
+    schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
+
+    result = render_code_field("yaml", "a: 1\n", key="qa", schema=schema, height=[10, 30])
+
+    assert result == "a: 1\n"
+    assert fake_st.session_state["qa"] == "a: 1\n"
+    assert "qa::editor" not in fake_st.session_state
+    call = component.calls[0]
+    assert call["lang"] == "yaml"
+    assert call["key"] == "qa::editor"
+    assert call["height"] == [10, 30]
+    assert call["options"]["showLineNumbers"] is True
+    assert call["props"]["annotations"] == []
+    assert call["snippets"][0]
+    captions = {item["caption"] for item in call["completions"]}
+    assert "owner" in captions
+    assert fake_st.expanders and fake_st.expanders[0].title == "Syntax help: YAML"
+    assert any("Ctrl+Space" in text for text in fake_st.markdowns)
+
+
+def test_render_code_field_json_happy_path(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": '{"owner": "rita"}'}]
+    schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
+
+    result = render_code_field("json", '{"owner": "rita"}', key="qa", schema=schema)
+
+    assert result == '{"owner": "rita"}'
+    assert fake_st.session_state["qa"] == '{"owner": "rita"}'
+    assert fake_st.errors == []
+    assert component.calls[0]["lang"] == "json"
+
+
+def test_render_code_field_accepts_empty_text_as_a_clear(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: 1\n"
+    component.responses = [{"text": ""}]
+
+    result = render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert result == ""
+    assert fake_st.session_state["qa"] == ""
+
+
+@pytest.mark.parametrize("response", [None, "text", 42, ["x"], {"text": None}, {"text": 7}])
+def test_render_code_field_ignores_non_dict_or_non_text_response(monkeypatch, response):
+    fake_st, component = install_fakes(monkeypatch)
+    fake_st.session_state["qa"] = "a: 1\n"
+    component.responses = [response]
+
+    result = render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert result == "a: 1\n"
+    assert fake_st.session_state["qa"] == "a: 1\n"
+
+
+def test_render_code_field_yaml_without_schema_still_reports_syntax(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": "a: [\n"}]
+
+    result = render_code_field("yaml", "", key="qa", schema=None)
+
+    assert result == "a: [\n"
+    assert fake_st.errors
+    assert fake_st.session_state["qa::annotations"]
+    assert fake_st.session_state["qa"] == "a: [\n"
+
+
+def test_render_code_field_invalid_yaml_with_schema_keeps_text(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": "active_plugins: foo\n"}]
+    schema = {"type": "object", "properties": {"active_plugins": {"type": "object"}}}
+
+    result = render_code_field("yaml", "", key="qa", schema=schema)
+
+    assert result == "active_plugins: foo\n"
+    assert fake_st.session_state["qa"] == "active_plugins: foo\n"
+    assert fake_st.errors
+    assert fake_st.session_state["qa::annotations"]
+
+
+def test_render_code_field_invalid_json_with_schema_keeps_text(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": '{"a": }'}]
+    schema = {"type": "object", "properties": {"a": {"type": "string"}}}
+
+    result = render_code_field("json", "", key="qa", schema=schema)
+
+    assert result == '{"a": }'
+    assert fake_st.session_state["qa"] == '{"a": }'
+    assert fake_st.errors
+    assert fake_st.session_state["qa::annotations"]
+
+
+def test_render_code_field_falls_back_when_component_is_missing(monkeypatch):
+    fake_st = FakeStreamlit(text_area_value="fallback text")
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    monkeypatch.setitem(sys.modules, "code_editor", None)
+
+    result = render_code_field("yaml", "a: 1\n", key="qa", label="Patch", help="patch help")
+
+    assert result == "fallback text"
+    assert fake_st.text_area_calls == [
+        {"label": "Patch", "value": "a: 1\n", "height": 150, "key": "qa", "help": "patch help"}
+    ]
+    assert fake_st.captions == ["Plain text editor: the code editor component is unavailable."]
+
+
+def test_render_code_field_falls_back_when_component_raises(monkeypatch):
+    fake_st, _component = install_fakes(monkeypatch, text_area_value="fallback text")
+
+    def boom(**_kwargs):
+        raise RuntimeError("component exploded")
+
+    sys.modules["code_editor"].code_editor = boom
+
+    result = render_code_field("json", "{}", key="qa")
+
+    assert result == "fallback text"
+    assert fake_st.text_area_calls[0]["key"] == "qa"
+    assert fake_st.captions
+
+
+def test_render_code_field_passes_previous_annotations(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    previous = [{"row": 0, "column": 0, "text": "boom", "type": "error"}]
+    fake_st.session_state["qa::annotations"] = previous
+    component.responses = [{"text": "a: 1\n"}]
+
+    render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert component.calls[0]["props"]["annotations"] == previous
+
+
+def test_render_code_field_merges_caller_completions(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [{"text": "a: 1\n"}]
+
+    render_code_field("yaml", "a: 1\n", key="qa", completions=["custom_key"])
+
+    captions = {item["caption"] for item in component.calls[0]["completions"]}
+    assert "custom_key" in captions
+    assert "true" in captions

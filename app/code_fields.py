@@ -7,6 +7,7 @@ by tests and by light consumers without pulling the UI stack.
 """
 
 import json
+import logging
 
 import jsonschema
 import yaml
@@ -415,3 +416,101 @@ def schema_to_snippet(schema: dict | None, name: str, *, language: str = "yaml")
             else:
                 lines.append(f"{key}: {placeholder}")
     return [{"name": name, "code": "\n".join(lines)}]
+
+
+# --- Streamlit rendering ------------------------------------------------------
+
+_SYNTAX_HELP: dict[str, str] = {
+    "json": (
+        "- Objects: `{\"key\": \"value\"}`\n"
+        "- Arrays: `[\"item\", \"item\"]`\n"
+        "- Strings: `\"text\"` (double quotes)\n"
+        "- Booleans: `true` / `false`; null: `null`"
+    ),
+    "yaml": (
+        "- Mappings: `key: value`\n"
+        "- Sequences: `- item`\n"
+        "- Indentation defines nesting (2 spaces, never tabs)\n"
+        "- Comments: `# comment`"
+    ),
+}
+
+
+def render_syntax_help(language: str) -> None:
+    """Render a collapsible per-language cheat-sheet under the editor."""
+    import streamlit as st
+
+    with st.expander(f"Syntax help: {language.upper()}", icon=":material/help:"):
+        st.markdown(_SYNTAX_HELP.get(language, ""))
+        st.markdown("Ctrl+Space opens completions; snippets are available.")
+
+
+def render_code_field(
+    language: str,
+    value,
+    *,
+    key: str,
+    label: str = "",
+    help: str | None = None,
+    schema: dict | None = None,
+    completions=None,
+    height: list = [8, 20],
+    allow_extra: bool = True,
+) -> str:
+    """Render a JSON/YAML code editor and return the text to save.
+
+    ``value`` is the text to edit (callers serialize dict/list values). The
+    current text lives in ``st.session_state[key]`` so a form rerun keeps the
+    user's edits; annotations for the gutter live under ``f"{key}::annotations"``
+    and lag one interaction by design. A non-dict response (a form rerun that
+    did not submit) leaves the state untouched. When the component cannot be
+    imported or raises, a plain ``st.text_area`` keeps the field usable.
+    """
+    import streamlit as st
+
+    current = st.session_state.get(key, "" if value is None else str(value))
+    annotations = st.session_state.get(f"{key}::annotations", [])
+    merged = merge_completions(
+        schema_to_completions(schema, document_keys=document_keys(current)),
+        STATIC_COMPLETIONS[language],
+        normalize_completions(completions),
+    )
+    try:
+        from code_editor import code_editor
+
+        response = code_editor(
+            code=current,
+            lang=language,
+            theme="default",
+            key=f"{key}::editor",
+            height=height,
+            shortcuts="vscode",
+            response_mode=["blur", "debounce"],
+            allow_reset=True,
+            options={"showLineNumbers": True, "wrap": True},
+            props={"annotations": annotations},
+            snippets=[SNIPPETS[language], ""],
+            completions=merged,
+        )
+    except Exception as exc:
+        logging.getLogger(__name__).warning("code editor unavailable: %s", exc)
+        text = st.text_area(label or key, value=current, height=150, key=key, help=help)
+        st.caption("Plain text editor: the code editor component is unavailable.")
+        return text
+    if not isinstance(response, dict):
+        return current
+    text = response.get("text")
+    if not isinstance(text, str):
+        return current
+    if language == "yaml":
+        annotations, message = validate_yaml(text, schema, allow_extra=allow_extra)
+    elif language == "json":
+        annotations, message = validate_json(text, schema, allow_extra=allow_extra)
+    else:
+        annotations, message = [], None
+    st.session_state[f"{key}::annotations"] = annotations
+    if message:
+        st.error(message)
+    st.session_state[key] = text
+    render_syntax_help(language)
+    return text

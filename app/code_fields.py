@@ -6,6 +6,8 @@ no UI-framework or editor-component imports live here, so it can be imported
 by tests and by light consumers without pulling the UI stack.
 """
 
+import json
+
 import jsonschema
 import yaml
 
@@ -203,4 +205,53 @@ def validate_yaml(
         annotations.append({"row": row, "column": column, "text": error.message[:200], "type": "error"})
         if message is None:
             message = f"YAML line {row + 1}: {error.message}"
+    return annotations, message
+
+
+def validate_json(
+    text: str, schema: dict | None, *, allow_extra: bool = True
+) -> tuple[list[dict], str | None]:
+    """Validate JSON ``text`` against ``schema`` with line-accurate annotations.
+
+    ``json.loads`` is authoritative for syntax; schema errors are mapped back to
+    a line/column by composing the same text with ``yaml.compose`` (JSON is a
+    YAML subset) and reusing the node marks from :func:`yaml_document`. Empty
+    text is not an error; invalid text never raises.
+    """
+    if not text or not text.strip():
+        return [], None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        annotation = {
+            "row": exc.lineno - 1,
+            "column": exc.colno - 1,
+            "text": exc.msg[:200],
+            "type": "error",
+        }
+        return [annotation], f"JSON line {exc.lineno}: {exc.msg}"
+    if schema is None:
+        return [], None
+    try:
+        jsonschema.Draft202012Validator.check_schema(schema)
+        errors = list(jsonschema.Draft202012Validator(schema).iter_errors(data))
+    except jsonschema.exceptions.SchemaError as exc:
+        return [], f"Invalid schema: {exc.message}"
+    try:
+        _data, nodes = yaml_document(text)
+    except yaml.YAMLError:
+        nodes = {}
+    annotations: list[dict] = []
+    message: str | None = None
+    for error in errors:
+        if allow_extra and error.validator in ("additionalProperties", "unevaluatedProperties"):
+            continue
+        node = _node_for_path(nodes, tuple(error.absolute_path))
+        if node is None:
+            row, column = 0, 0
+        else:
+            row, column = node.start_mark.line, node.start_mark.column
+        annotations.append({"row": row, "column": column, "text": error.message[:200], "type": "error"})
+        if message is None:
+            message = f"JSON line {row + 1}: {error.message}"
     return annotations, message

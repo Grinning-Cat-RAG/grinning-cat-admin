@@ -162,3 +162,69 @@ def test_validate_yaml_invalid_schema_does_not_raise():
     annotations, message = validate_yaml("a: 1\n", {"type": "not-a-real-type"})
     assert annotations == []
     assert message is not None and message.startswith("Invalid schema:")
+
+
+# --- JSON validation with line-accurate schema errors -------------------------
+
+from app.code_fields import validate_json  # noqa: E402
+
+
+def test_validate_json_reports_syntax_error_from_json_decode_error():
+    annotations, message = validate_json('{"a": }', None)
+    assert len(annotations) == 1
+    annotation = annotations[0]
+    assert annotation["type"] == "error"
+    assert annotation["row"] == 0
+    assert annotation["column"] == 6
+    assert message is not None and message.startswith("JSON line 1")
+
+
+def test_validate_json_reports_multiline_syntax_error_on_the_right_row():
+    annotations, message = validate_json('{\n  "a": 1,\n  "b": ,\n}', None)
+    assert len(annotations) == 1
+    assert annotations[0]["row"] == 2
+    assert annotations[0]["type"] == "error"
+    assert message is not None and message.startswith("JSON line 3")
+
+
+def test_validate_json_reports_type_violation_on_the_value_line():
+    schema = {
+        "type": "object",
+        "properties": {"active_plugins": {"type": "object", "additionalProperties": {"type": "boolean"}}},
+    }
+    annotations, message = validate_json('{"active_plugins": "x"}', schema)
+    assert len(annotations) == 1
+    assert annotations[0]["row"] == 0
+    assert annotations[0]["type"] == "error"
+    assert message is not None and message.startswith("JSON line 1:")
+
+
+def test_validate_json_allows_free_key_under_metadata():
+    schema = {"type": "object", "properties": {"metadata": {"type": "object", "additionalProperties": True}}}
+    annotations, message = validate_json('{"metadata": {"owner": "x"}}', schema, allow_extra=True)
+    assert annotations == []
+    assert message is None
+
+
+def test_validate_json_rejects_free_key_when_extra_not_allowed():
+    schema = {"type": "object", "additionalProperties": False}
+    annotations, _message = validate_json('{"metadata": {"owner": "x"}}', schema, allow_extra=False)
+    assert len(annotations) == 1
+    assert annotations[0]["type"] == "error"
+
+
+def test_validate_json_valid_document_returns_no_annotations():
+    schema = {"type": "object", "properties": {"a": {"type": "integer"}}}
+    assert validate_json('{"a": 1}', schema) == ([], None)
+
+
+def test_validate_json_empty_text_is_not_an_error():
+    assert validate_json("", None) == ([], None)
+    assert validate_json("   \n", None) == ([], None)
+
+
+def test_validate_json_non_object_root_against_object_schema():
+    schema = {"type": "object"}
+    annotations, _message = validate_json("[1]", schema)
+    assert len(annotations) == 1
+    assert annotations[0]["row"] == 0

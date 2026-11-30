@@ -6,6 +6,9 @@ no UI-framework or editor-component imports live here, so it can be imported
 by tests and by light consumers without pulling the UI stack.
 """
 
+import jsonschema
+import yaml
+
 CODE_LANGUAGES: dict[str, str] = {
     "json": "json",
     "application/json": "json",
@@ -59,3 +62,145 @@ STATIC_COMPLETIONS: dict[str, list[dict[str, str | int]]] = {
         {"caption": "~", "value": "~", "meta": "literal", "score": 1000},
     ],
 }
+
+
+# --- YAML parsing, document keys and line-accurate validation -----------------
+
+_TYPED_SCALAR_TAGS = frozenset(
+    {
+        "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:int",
+        "tag:yaml.org,2002:float",
+        "tag:yaml.org,2002:null",
+    }
+)
+
+
+def _scalar_value(node: yaml.ScalarNode) -> object:
+    """Return a JSON-compatible value for a scalar node.
+
+    Only bool/int/float/null are typed; every other tag (notably
+    ``tag:yaml.org,2002:timestamp``) keeps the raw string so a header such as
+    ``created_at: 2026-01-01T00:00:00Z`` round-trips unchanged.
+    """
+    if node.tag in _TYPED_SCALAR_TAGS:
+        try:
+            return yaml.safe_load(node.value)
+        except yaml.YAMLError:
+            return node.value
+    return node.value
+
+
+def _build_document(node: yaml.Node, path: tuple, nodes: dict[tuple, yaml.Node]) -> object:
+    nodes[path] = node
+    if isinstance(node, yaml.MappingNode):
+        result: dict[str, object] = {}
+        for key_node, value_node in node.value:
+            key = str(key_node.value)
+            result[key] = _build_document(value_node, path + (key,), nodes)
+        return result
+    if isinstance(node, yaml.SequenceNode):
+        return [_build_document(item, path + (index,), nodes) for index, item in enumerate(node.value)]
+    return _scalar_value(node)
+
+
+def yaml_document(text: str) -> tuple[object, dict[tuple, yaml.Node]]:
+    """Parse ``text`` into JSON-compatible data plus a path -> node map.
+
+    The map records the root (``()``) and every mapping value / sequence item,
+    so schema errors can be mapped back to a line and column. Empty or
+    whitespace-only text yields ``(None, {})``.
+    """
+    if not text or not text.strip():
+        return None, {}
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    if root is None:
+        return None, {}
+    nodes: dict[tuple, yaml.Node] = {}
+    return _build_document(root, (), nodes), nodes
+
+
+def document_keys(text: str) -> list[tuple[str, str]]:
+    """Return ``(key, dotted_path)`` for every mapping key at any depth.
+
+    Order-preserving and deduped; a YAML parse error yields ``[]``.
+    """
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return []
+    if root is None:
+        return []
+    result: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def walk(node: yaml.Node, path: tuple) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for key_node, value_node in node.value:
+                key = str(key_node.value)
+                key_path = path + (key,)
+                item = (key, ".".join(str(part) for part in key_path))
+                if item not in seen:
+                    seen.add(item)
+                    result.append(item)
+                walk(value_node, key_path)
+        elif isinstance(node, yaml.SequenceNode):
+            for index, item in enumerate(node.value):
+                walk(item, path + (str(index),))
+
+    walk(root, ())
+    return result
+
+
+def _node_for_path(nodes: dict[tuple, yaml.Node], path: tuple) -> yaml.Node | None:
+    """Return the node at ``path``, walking up to the nearest recorded ancestor."""
+    current = path
+    while True:
+        if current in nodes:
+            return nodes[current]
+        if not current:
+            return nodes.get(())
+        current = current[:-1]
+
+
+def validate_yaml(
+    text: str, schema: dict | None, *, allow_extra: bool = True
+) -> tuple[list[dict], str | None]:
+    """Validate YAML ``text`` against ``schema`` with line-accurate annotations.
+
+    Returns ``(annotations, message)`` where each annotation is shaped for the
+    editor gutter (``{"row", "column", "text", "type"}``). Empty text is not an
+    error; invalid text never raises.
+    """
+    if not text or not text.strip():
+        return [], None
+    try:
+        data, nodes = yaml_document(text)
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        row = mark.line if mark is not None else 0
+        column = mark.column if mark is not None else 0
+        problem = getattr(exc, "problem", None) or str(exc)
+        annotation = {"row": row, "column": column, "text": problem[:200], "type": "error"}
+        return [annotation], f"YAML line {row + 1}: {problem}"
+    if schema is None:
+        return [], None
+    try:
+        jsonschema.Draft202012Validator.check_schema(schema)
+        errors = list(jsonschema.Draft202012Validator(schema).iter_errors(data))
+    except jsonschema.exceptions.SchemaError as exc:
+        return [], f"Invalid schema: {exc.message}"
+    annotations: list[dict] = []
+    message: str | None = None
+    for error in errors:
+        if allow_extra and error.validator in ("additionalProperties", "unevaluatedProperties"):
+            continue
+        node = _node_for_path(nodes, tuple(error.absolute_path))
+        if node is None:
+            row, column = 0, 0
+        else:
+            row, column = node.start_mark.line, node.start_mark.column
+        annotations.append({"row": row, "column": column, "text": error.message[:200], "type": "error"})
+        if message is None:
+            message = f"YAML line {row + 1}: {error.message}"
+    return annotations, message

@@ -322,6 +322,35 @@ def test_schema_to_completions_tolerates_malformed_input():
     assert schema_to_completions(None, existing_keys=None, document_keys=None) == []
 
 
+def test_schema_to_completions_json_quotes_property_keys():
+    schema = {"type": "object", "properties": {"description": {"type": "string"}}}
+    assert schema_to_completions(schema, language="json") == [
+        {"caption": "description", "value": '"description": ', "meta": "string", "score": 1000}
+    ]
+
+
+def test_schema_to_completions_defaults_to_yaml_unquoted_keys():
+    schema = {"type": "object", "properties": {"description": {"type": "string"}}}
+    assert schema_to_completions(schema) == [
+        {"caption": "description", "value": "description: ", "meta": "string", "score": 1000}
+    ]
+    assert schema_to_completions(schema, language="yaml")[0]["value"] == "description: "
+
+
+def test_schema_to_completions_json_quotes_existing_and_document_keys():
+    items = schema_to_completions(
+        None,
+        existing_keys=["owner"],
+        document_keys=[("domain", "metadata.domain")],
+        language="json",
+    )
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["owner"]["value"] == '"owner": '
+    assert by_caption["domain"]["value"] == '"domain": '
+    assert by_caption["owner"]["meta"] == "existing"
+    assert by_caption["domain"]["score"] == 800
+
+
 def test_normalize_completions_accepts_strings_and_dicts():
     items = normalize_completions(["foo", {"caption": "bar", "value": "bar"}])
     assert items == [
@@ -531,6 +560,19 @@ def test_render_code_field_json_happy_path(monkeypatch):
     assert fake_st.session_state["qa"] == '{"owner": "rita"}'
     assert fake_st.errors == []
     assert component.calls[0]["lang"] == "json"
+
+
+def test_render_code_field_passes_its_language_to_schema_completions(monkeypatch):
+    _fake_st, component = install_fakes(monkeypatch)
+    schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
+
+    render_code_field("json", "{}", key="qa", schema=schema)
+    json_items = {item["caption"]: item for item in component.calls[0]["completions"]}
+    assert json_items["owner"]["value"] == '"owner": '
+
+    render_code_field("yaml", "{}", key="qa-yaml", schema=schema)
+    yaml_items = {item["caption"]: item for item in component.calls[1]["completions"]}
+    assert yaml_items["owner"]["value"] == "owner: "
 
 
 def test_render_code_field_first_run_default_is_not_a_clear(monkeypatch):

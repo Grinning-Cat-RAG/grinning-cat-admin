@@ -1,11 +1,49 @@
 import json
+import logging
 import time
 from typing import Dict, List
 import streamlit as st
 from grinning_cat_python_sdk import GrinningCatClient
 
+from app.code_fields import render_code_field
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.utils import show_overlay_spinner, build_client_configuration, run_toast, has_access
+
+_METADATA_SEED_KEYS = {"description", "domain", "public"}
+_METADATA_CACHE_TTL_SECONDS = 60
+
+
+def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]:
+    """Return the sorted metadata keys known for ``agent_id``.
+
+    The seed keys are always offered; the keys already present on the agent's
+    users extend them. The result is cached for 60 seconds so typing in the
+    editor never triggers a request per keystroke.
+    """
+    cache_key = f"metadata_keys::{agent_id}"
+    cached = st.session_state.get(cache_key)
+    if (
+        isinstance(cached, dict)
+        and isinstance(cached.get("keys"), list)
+        and time.time() - cached.get("ts", 0) < _METADATA_CACHE_TTL_SECONDS
+    ):
+        return cached["keys"]
+    try:
+        users = client.users.get_users(agent_id)
+        live = {key for user in users for key in (user.metadata or {}).keys()}
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not load metadata keys for agent %s: %s", agent_id, exc
+        )
+        return sorted(_METADATA_SEED_KEYS)
+    keys = sorted(_METADATA_SEED_KEYS | live)
+    st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
+    return keys
+
+
+def _metadata_completions(keys: List[str]) -> List[Dict[str, str]]:
+    """Build quoted JSON key completions for the metadata editor."""
+    return [{"caption": key, "value": f'"{key}": ', "meta": "metadata"} for key in keys]
 
 
 def _sanitize_selected_permissions(permissions: Dict[str, List[str]]) -> Dict[str, List[str]]:
@@ -55,10 +93,13 @@ def _create_user(agent_id: str, cookie_me: Dict):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
 
-        metadata = st.text_area(
-            "User Metadata (JSON-like string)",
+        metadata = render_code_field(
+            "json",
+            "{}",
+            key=f"create_user_metadata_{st.session_state['user_form_key']}",
+            label="User Metadata (JSON)",
             help="Optional metadata for the agent in JSON format",
-            value="{}",
+            completions=_metadata_completions(_metadata_key_catalog(client, agent_id)),
         )
 
         # Permissions editor
@@ -229,10 +270,13 @@ def _update_user(agent_id: str, user_id: str, cookie_me: Dict):
         new_username = st.text_input("Username", value=user_data.username)
         new_password = st.text_input("Password (leave blank to keep current)", type="password")
 
-        new_metadata = st.text_area(
-            "User Metadata (JSON-like string)",
+        new_metadata = render_code_field(
+            "json",
+            json.dumps(user_data.metadata, indent=2) if user_data.metadata else "{}",
+            key=f"update_user_metadata_{user_id}",
+            label="User Metadata (JSON)",
             help="Optional metadata for the agent in JSON format",
-            value=json.dumps(user_data.metadata, indent=2) if user_data.metadata else "{}"
+            completions=_metadata_completions(_metadata_key_catalog(client, agent_id)),
         )
 
         # Permissions editor

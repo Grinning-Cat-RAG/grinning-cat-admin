@@ -340,14 +340,20 @@ def schema_to_completions(
     existing_keys=(),
     document_keys=(),
     schema_meta_prefix: str = "",
+    language: str = "yaml",
 ) -> list[dict]:
     """Compile a JSON schema plus live/document keys into Ace completions.
 
     Schema-derived items (properties, then enum values) win over existing and
     document keys on a caption collision. ``schema_meta_prefix`` labels the
     schema-derived items so their origin is visible in the completion popup.
+    ``language="json"`` quotes the key completions; YAML leaves them bare.
     """
     prefix = f"{schema_meta_prefix} " if schema_meta_prefix else ""
+
+    def key_value(key: str) -> str:
+        return f'"{key}": ' if language == "json" else f"{key}: "
+
     property_items: list[dict] = []
     enum_items: list[dict] = []
     properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -359,7 +365,7 @@ def schema_to_completions(
             property_items.append(
                 {
                     "caption": key,
-                    "value": f"{key}: ",
+                    "value": key_value(key),
                     "meta": prefix + _schema_property_meta(prop),
                     "score": 1000,
                 }
@@ -376,7 +382,7 @@ def schema_to_completions(
                         }
                     )
     existing_items = [
-        {"caption": key, "value": f"{key}: ", "meta": "existing", "score": 800}
+        {"caption": key, "value": key_value(key), "meta": "existing", "score": 800}
         for key in existing_keys or ()
         if isinstance(key, str) and key
     ]
@@ -388,7 +394,7 @@ def schema_to_completions(
         if not isinstance(key, str) or not key:
             continue
         document_items.append(
-            {"caption": key, "value": f"{key}: ", "meta": f"existing ({path})", "score": 800}
+            {"caption": key, "value": key_value(key), "meta": f"existing ({path})", "score": 800}
         )
     return merge_completions(property_items, enum_items, existing_items, document_items)
 
@@ -482,7 +488,7 @@ def render_code_field(
     else:
         annotations, message = [], None
     merged = merge_completions(
-        schema_to_completions(schema, document_keys=document_keys(current)),
+        schema_to_completions(schema, document_keys=document_keys(current), language=language),
         STATIC_COMPLETIONS[language],
         normalize_completions(completions),
     )

@@ -95,13 +95,20 @@ def _create_user(agent_id: str, cookie_me: Dict):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
 
+        catalog = _metadata_key_catalog(client, agent_id)
+        metadata_schema = {
+            "type": "object",
+            "additionalProperties": True,
+            "properties": {key: {} for key in catalog},
+        }
         metadata = render_code_field(
             "json",
             "{}",
             key=f"create_user_metadata_{st.session_state['user_form_key']}",
             label="User Metadata (JSON)",
-            help="Optional metadata for the agent in JSON format",
-            completions=_metadata_completions(_metadata_key_catalog(client, agent_id)),
+            help="Known keys: " + ", ".join(catalog),
+            schema=metadata_schema,
+            completions=_metadata_completions(catalog),
         )
 
         # Permissions editor
@@ -272,13 +279,20 @@ def _update_user(agent_id: str, user_id: str, cookie_me: Dict):
         new_username = st.text_input("Username", value=user_data.username)
         new_password = st.text_input("Password (leave blank to keep current)", type="password")
 
+        catalog = _metadata_key_catalog(client, agent_id)
+        metadata_schema = {
+            "type": "object",
+            "additionalProperties": True,
+            "properties": {key: {} for key in catalog},
+        }
         new_metadata = render_code_field(
             "json",
             json.dumps(user_data.metadata, indent=2) if user_data.metadata else "{}",
             key=f"update_user_metadata_{user_id}",
             label="User Metadata (JSON)",
-            help="Optional metadata for the agent in JSON format",
-            completions=_metadata_completions(_metadata_key_catalog(client, agent_id)),
+            help="Known keys: " + ", ".join(catalog),
+            schema=metadata_schema,
+            completions=_metadata_completions(catalog),
         )
 
         # Permissions editor

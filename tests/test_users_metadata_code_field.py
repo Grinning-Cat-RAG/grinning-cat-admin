@@ -210,7 +210,12 @@ def test_create_user_renders_the_json_code_field_with_catalog_completions(
     assert value == "{}"
     assert kwargs["key"] == "create_user_metadata_3"
     assert kwargs["label"] == "User Metadata (JSON)"
-    assert kwargs["help"] == "Optional metadata for the agent in JSON format"
+    assert kwargs["help"] == "Known keys: description, domain, owner, public"
+    assert kwargs["schema"] == {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {"description": {}, "domain": {}, "owner": {}, "public": {}},
+    }
     assert kwargs["completions"] == users._metadata_completions(
         ["description", "domain", "owner", "public"]
     )
@@ -239,7 +244,12 @@ def test_update_user_renders_the_json_code_field_with_catalog_completions(
     assert value == json.dumps({"owner": "a"}, indent=2)
     assert kwargs["key"] == "update_user_metadata_user-1"
     assert kwargs["label"] == "User Metadata (JSON)"
-    assert kwargs["help"] == "Optional metadata for the agent in JSON format"
+    assert kwargs["help"] == "Known keys: description, domain, owner, public"
+    assert kwargs["schema"] == {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {"description": {}, "domain": {}, "owner": {}, "public": {}},
+    }
     assert kwargs["completions"] == users._metadata_completions(
         ["description", "domain", "owner", "public"]
     )
@@ -261,3 +271,113 @@ def test_create_user_invalid_json_keeps_the_existing_warning(
         "⚠️",
     )
     assert endpoint.posted[0]["metadata"] == {}
+
+
+def test_create_user_schema_is_free_form_and_lists_the_seed_keys(
+    monkeypatch, session_state, no_rerun
+):
+    endpoint = _FakeUsersEndpoint([])
+    _install_client(monkeypatch, endpoint)
+    calls, _toasts = _install_ui(monkeypatch)
+
+    with pytest.raises(no_rerun):
+        users._create_user("agent-1", {})
+
+    schema = calls[0][2]["schema"]
+    assert schema["additionalProperties"] is True
+    assert set(SEED) <= set(schema["properties"])
+    assert all(prop == {} for prop in schema["properties"].values())
+
+
+def test_update_user_schema_is_free_form_and_lists_the_seed_keys(
+    monkeypatch, session_state, no_rerun
+):
+    user_data = SimpleNamespace(
+        username="alice",
+        metadata=None,
+        permissions={"CHAT": ["READ"]},
+    )
+    endpoint = _FakeUsersEndpoint([], user_data=user_data)
+    _install_client(monkeypatch, endpoint)
+    calls, _toasts = _install_ui(monkeypatch)
+
+    with pytest.raises(no_rerun):
+        users._update_user.__wrapped__("agent-1", "user-1", {})
+
+    schema = calls[0][2]["schema"]
+    assert schema["additionalProperties"] is True
+    assert set(SEED) <= set(schema["properties"])
+    assert all(prop == {} for prop in schema["properties"].values())
+
+
+def test_metadata_schema_with_an_empty_catalog_still_accepts_free_keys(
+    monkeypatch, session_state, no_rerun
+):
+    endpoint = _FakeUsersEndpoint([])
+    _install_client(monkeypatch, endpoint)
+    calls, _toasts = _install_ui(monkeypatch)
+    monkeypatch.setattr(users, "_metadata_key_catalog", lambda *_args: [])
+
+    with pytest.raises(no_rerun):
+        users._create_user("agent-1", {})
+
+    assert calls[0][2]["schema"] == {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {},
+    }
+    assert calls[0][2]["help"] == "Known keys: "
+
+
+def test_metadata_schema_with_only_live_keys_keeps_them_free_form(
+    monkeypatch, session_state, no_rerun
+):
+    endpoint = _FakeUsersEndpoint([])
+    _install_client(monkeypatch, endpoint)
+    calls, _toasts = _install_ui(monkeypatch)
+    monkeypatch.setattr(users, "_metadata_key_catalog", lambda *_args: ["owner"])
+
+    with pytest.raises(no_rerun):
+        users._create_user("agent-1", {})
+
+    assert calls[0][2]["schema"] == {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {"owner": {}},
+    }
+    assert calls[0][2]["help"] == "Known keys: owner"
+
+
+def test_create_user_submit_still_parses_the_metadata_with_json_loads(
+    monkeypatch, session_state, no_rerun
+):
+    endpoint = _FakeUsersEndpoint([])
+    _install_client(monkeypatch, endpoint)
+    _install_ui(monkeypatch, render_result='{"owner": "alice"}')
+
+    with pytest.raises(no_rerun):
+        users._create_user("agent-1", {})
+
+    assert endpoint.posted[0]["metadata"] == {"owner": "alice"}
+
+
+def test_update_user_invalid_json_keeps_the_existing_warning(
+    monkeypatch, session_state, no_rerun
+):
+    user_data = SimpleNamespace(
+        username="alice",
+        metadata={"owner": "a"},
+        permissions={"CHAT": ["READ"]},
+    )
+    endpoint = _FakeUsersEndpoint([], user_data=user_data)
+    _install_client(monkeypatch, endpoint)
+    _install_ui(monkeypatch, render_result="{not valid json")
+
+    with pytest.raises(no_rerun):
+        users._update_user.__wrapped__("agent-1", "user-1", {})
+
+    assert session_state["toast"] == {
+        "message": "User alice updated successfully! Metadata must be a valid JSON string. Ignoring metadata.",
+        "icon": "⚠️",
+    }
+    assert endpoint.updated[0]["metadata"] == {}

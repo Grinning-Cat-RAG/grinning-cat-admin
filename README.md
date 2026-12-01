@@ -156,6 +156,13 @@ plugin's Python inside CAT. Only mount plugin directories you control.
 pytest tests/plugins_ui
 ```
 
+### Code fields
+
+Settings fields that hold JSON or YAML render a shared code editor, and plugin
+pages can call `ctx.render_code_field(...)`. The contract lives in the core
+docs: [`#code-fields-jsonyaml`](https://github.com/Grinning-Cat-RAG/grinning-cat-core/blob/main/docs/plugins/plugin-ui/README.md#code-fields-jsonyaml).
+The link resolves once the core docs PR merges.
+
 ## Batch maintenance moved to the `cat_bulk_actions` plugin
 
 Batch agent configuration (dump, diff, plan, apply, reload, restore) and ingestion reindexing now live in the [`cat_bulk_actions`](https://github.com/DEH-RAG/cat-bulk-actions) plugin. The old `scripts/batch_agent_update.py` in this repository and `scripts/reindex_ingestion.py` in the core are gone; both are replaced by the plugin's `/custom/bulk/v1/*` endpoints and by its thin operator CLIs.

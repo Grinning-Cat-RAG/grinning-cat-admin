@@ -11,6 +11,12 @@ from grinning_cat_python_sdk import GrinningCatClient, Configuration
 from grinning_cat_python_sdk.models.api.factories import FactoryObjectSettingOutput
 from streamlit_js_eval import get_local_storage, set_local_storage, remove_local_storage, streamlit_js_eval
 
+from app.code_fields import (
+    language_for_format,
+    render_code_field,
+    render_lines_field,
+    render_spacy_models_field,
+)
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.env import get_env, get_env_bool
 
@@ -37,7 +43,7 @@ def get_settings(
             descriptor = {"type": v.type or "string"}
             # PropertySettingsOutput exposes JSON-Schema metadata directly; also
             # fall back to `extra` for older SDK versions that only surface it there.
-            for field in ("description", "enum", "format"):
+            for field in ("description", "enum", "format", "x-schema"):
                 val = getattr(v, field, None)
                 if val is None and v.extra and isinstance(v.extra, dict):
                     val = v.extra.get(field)
@@ -81,9 +87,13 @@ def get_factory_settings(
                 if k not in values:
                     values[k] = v.get("default")
                 descriptor = {"type": get_type(v)}
-                for field in ("description", "enum", "format"):
+                for field in ("description", "enum", "format", "x-widget", "x-options"):
                     if field in v and v[field] is not None:
                         descriptor[field] = v[field]
+                if "x-schema" in v and v["x-schema"] is not None:
+                    descriptor["x-schema"] = v["x-schema"]
+                if get_type(v) in ("object", "array"):
+                    descriptor["schema"] = v
                 types[k] = descriptor
     return values, types
 
@@ -343,18 +353,45 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
             if is_secret_field():
                 # type="password" gives Streamlit's native show/hide eye toggle
                 return st.text_input(key, value=value, type="password", key=path, help=hint)
+            language = language_for_format(desc.get("format"))
+            if language:
+                return render_code_field(
+                    language,
+                    value if isinstance(value, str) else "",
+                    key=path,
+                    label=key,
+                    help=hint,
+                    schema=desc.get("x-schema") or desc.get("schema"),
+                )
             if isinstance(value, str) and "\n" in value:
                 # Multi-line strings (e.g. prompt templates) -> textarea
                 return st.text_area(key, value=value, height=150, key=path, help=hint)
             return st.text_input(key, value=value, key=path, help=hint)
         if field_type == "json":
-            # For nested structures, show as editable JSON text
-            json_str = json.dumps(value, indent=2)
-            r = st.text_area(key, value=json_str, height=100, key=path, help=hint)
+            if desc.get("x-widget") == "spacy-models":
+                return render_spacy_models_field(
+                    value,
+                    key=path,
+                    label=key,
+                    help=hint,
+                    options=desc.get("x-options") or [],
+                )
+            if desc.get("x-widget") == "lines":
+                return render_lines_field(value, key=path, label=key, help=hint)
+            # For nested structures, show as an editable JSON code field
+            text = render_code_field(
+                "json",
+                json.dumps(value, indent=2),
+                key=path,
+                label=key,
+                help=hint,
+                schema=desc.get("x-schema") or desc.get("schema"),
+                allow_extra=True,
+            )
             try:
-                return json.loads(r)
-            except:
-                st.error(f"Invalid JSON in field '{key}'")
+                return json.loads(text)
+            except json.JSONDecodeError:
+                # The renderer already surfaced the readable error message.
                 return value
         return value
 

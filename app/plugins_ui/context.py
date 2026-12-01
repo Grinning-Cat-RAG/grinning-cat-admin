@@ -28,6 +28,7 @@ class PluginPageContext:
     user: dict | None
     has_access: Callable[..., bool]
     render_json_form: Callable[..., dict]
+    render_code_field: Callable[..., str]
     log: Callable[..., None]
 
 
@@ -52,6 +53,7 @@ def build_context(
     """
     from grinning_cat_python_sdk import GrinningCatClient
 
+    from app.code_fields import render_code_field
     from app.utils import build_client_configuration, has_access, render_json_form
 
     if client is None:
@@ -71,5 +73,6 @@ def build_context(
         # a page can call ``ctx.has_access(resource, permission)``.
         has_access=partial(has_access, cookie_me=cookie_me),
         render_json_form=render_json_form,
+        render_code_field=render_code_field,
         log=log or _default_log(entry.plugin_id),
     )

@@ -26,6 +26,7 @@ def _entry(plugin_root: Path) -> AdminEntry:
 
 
 def test_build_context_fields(plugin_root: Path, fake_client) -> None:
+    import app.code_fields
     import app.utils
 
     me = {"user": {"id": 7}, "agents": []}
@@ -41,6 +42,7 @@ def test_build_context_fields(plugin_root: Path, fake_client) -> None:
     assert ctx.user == {"id": 7}
     assert callable(ctx.has_access)
     assert ctx.render_json_form is app.utils.render_json_form
+    assert ctx.render_code_field is app.code_fields.render_code_field
     assert callable(ctx.log)
     ctx.log("hello")
 
@@ -72,6 +74,13 @@ def test_context_is_frozen(plugin_root: Path, fake_client) -> None:
 
     with pytest.raises(FrozenInstanceError):
         ctx.agent_id = "other"
+
+
+def test_render_code_field_is_frozen(plugin_root: Path, fake_client) -> None:
+    ctx = build_context(_entry(plugin_root), "system", None, client=fake_client)
+
+    with pytest.raises(FrozenInstanceError):
+        ctx.render_code_field = None
 
 
 def test_context_has_access_is_bound_to_the_logged_in_user(

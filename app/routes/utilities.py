@@ -6,6 +6,7 @@ from grinning_cat_python_sdk import GrinningCatClient
 from grinning_cat_python_sdk.models.api.nested.plugins import PluginSettingsOutput
 from grinning_cat_python_sdk.utils import deserialize
 
+from app.code_fields import render_code_field
 from app.utils import (
     show_overlay_spinner,
     build_client_configuration,
@@ -17,6 +18,24 @@ from app.utils import (
     render_json_form,
 )
 from app.constants import DEFAULT_SYSTEM_KEY
+
+_AGENT_METADATA_SEED_KEYS = {"description", "domain", "public"}
+
+
+def _agent_metadata_catalog(metadata) -> list[str]:
+    """Return the sorted agent metadata keys: the seed plus the live keys.
+
+    ``description``/``domain``/``public`` describe agent metadata and are
+    always offered; the keys already present on the agent extend them. The
+    user metadata catalog (``app.routes.users``) is live-only and never
+    inherits this seed.
+    """
+    return sorted(_AGENT_METADATA_SEED_KEYS | set((metadata or {}).keys()))
+
+
+def _agent_metadata_completions(keys) -> list[dict]:
+    """Build quoted JSON key completions for the agent metadata editor."""
+    return [{"caption": key, "value": f'"{key}": ', "meta": "metadata"} for key in keys]
 
 
 def _factory_reset(cookie_me: Dict):
@@ -253,10 +272,19 @@ def _create_agent(cookie_me: Dict):
 
     with st.form("create_agent_form", clear_on_submit=True, enter_to_submit=False):
         agent_id = st.text_input("Agent ID", help="Unique identifier for the new agent")
-        metadata = st.text_area(
-            "Agent Metadata (JSON-like string)",
-            help="Optional metadata for the agent in JSON format",
-            value="{}",
+        catalog = _agent_metadata_catalog({})
+        metadata = render_code_field(
+            "json",
+            "{}",
+            key="create_agent_metadata",
+            label="Agent Metadata (JSON)",
+            help="Known keys: " + ", ".join(catalog),
+            schema={
+                "type": "object",
+                "additionalProperties": True,
+                "properties": {k: {} for k in catalog},
+            },
+            completions=_agent_metadata_completions(catalog),
         )
 
         if not st.form_submit_button("Create Agent"):
@@ -299,10 +327,19 @@ def _update_agent(agent_id: str, metadata: Dict, cookie_me: Dict):
     st.header(f"Update Agent ID: {agent_id}")
 
     with st.form("update_agent_form", enter_to_submit=False):
-        new_metadata = st.text_area(
-            "Agent Metadata",
-            value=json.dumps(metadata, indent=2),
-            help="Optional metadata for the agent in JSON format",
+        catalog = _agent_metadata_catalog(metadata)
+        new_metadata = render_code_field(
+            "json",
+            json.dumps(metadata, indent=2) if metadata else "{}",
+            key=f"update_agent_metadata_{agent_id}",
+            label="Agent Metadata",
+            help="Known keys: " + ", ".join(catalog),
+            schema={
+                "type": "object",
+                "additionalProperties": True,
+                "properties": {k: {} for k in catalog},
+            },
+            completions=_agent_metadata_completions(catalog),
         )
 
         if not st.form_submit_button("Update Agent"):

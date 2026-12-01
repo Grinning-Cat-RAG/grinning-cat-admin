@@ -23,6 +23,7 @@ def created_agent(monkeypatch):
 
     monkeypatch.setattr(utilities, "GrinningCatClient", _Client)
     monkeypatch.setattr(utilities, "has_access", lambda *args, **kwargs: True)
+    monkeypatch.setattr(utilities, "render_code_field", lambda *args, **kwargs: "{}")
     monkeypatch.setattr(
         utilities, "show_overlay_spinner", lambda *args, **kwargs: type("_S", (), {"empty": staticmethod(lambda: None)})()
     )

@@ -497,9 +497,26 @@ def render_code_field(
         STATIC_COMPLETIONS[language],
         normalize_completions(completions),
     )
+
+    def fallback() -> str:
+        text = st.text_area(label or key, value=current, height=150, key=key, help=help)
+        st.caption("Plain text editor: the code editor component is unavailable.")
+        return text
+
     try:
         from code_editor import code_editor
+    except Exception as exc:
+        logging.getLogger(__name__).warning("code editor unavailable: %s", exc)
+        return fallback()
 
+    # The editor has no label of its own: render it above the widget. The
+    # fallback text_area keeps its native label, so this must stay on the
+    # editor path only (never render the label twice).
+    if label:
+        st.markdown(f"**{label}**")
+    if help:
+        st.caption(help)
+    try:
         response = code_editor(
             code=current,
             lang=language,
@@ -516,9 +533,7 @@ def render_code_field(
         )
     except Exception as exc:
         logging.getLogger(__name__).warning("code editor unavailable: %s", exc)
-        text = st.text_area(label or key, value=current, height=150, key=key, help=help)
-        st.caption("Plain text editor: the code editor component is unavailable.")
-        return text
+        return fallback()
     no_change = (
         not isinstance(response, dict)
         or not response.get("type")
@@ -542,3 +557,34 @@ def render_code_field(
     st.session_state[key] = text
     render_syntax_help(language)
     return text
+
+
+def render_spacy_models_field(
+    value,
+    *,
+    key: str,
+    label: str,
+    help: str | None = None,
+    options=(),
+) -> dict:
+    """Render a spaCy model catalog as a multiselect and return ``{lang: model}``.
+
+    ``value`` is the saved ``{language: model}`` mapping. The options are the
+    curated catalog plus every model already saved, so an unknown current model
+    is never silently dropped. The multiselect key is the field path, so the
+    widget state survives form reruns. When two selected models share a
+    language prefix, the last one wins and a warning says so.
+    """
+    import streamlit as st
+
+    current = value or {}
+    options = sorted(set(options) | set(current.values()))
+    selected = [model for model in current.values() if model in options]
+    chosen = st.multiselect(label, options=options, default=selected, key=key, help=help)
+    result = {}
+    for model in chosen:
+        lang = model.split("_")[0]
+        if lang in result:
+            st.warning(f"One model per language: keeping {model} for '{lang}'")
+        result[lang] = model
+    return result

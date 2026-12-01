@@ -11,7 +11,7 @@ from grinning_cat_python_sdk import GrinningCatClient, Configuration
 from grinning_cat_python_sdk.models.api.factories import FactoryObjectSettingOutput
 from streamlit_js_eval import get_local_storage, set_local_storage, remove_local_storage, streamlit_js_eval
 
-from app.code_fields import language_for_format, render_code_field
+from app.code_fields import language_for_format, render_code_field, render_spacy_models_field
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.env import get_env, get_env_bool
 
@@ -82,7 +82,7 @@ def get_factory_settings(
                 if k not in values:
                     values[k] = v.get("default")
                 descriptor = {"type": get_type(v)}
-                for field in ("description", "enum", "format"):
+                for field in ("description", "enum", "format", "x-widget", "x-options"):
                     if field in v and v[field] is not None:
                         descriptor[field] = v[field]
                 if "x-schema" in v and v["x-schema"] is not None:
@@ -354,6 +354,7 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
                     language,
                     value if isinstance(value, str) else "",
                     key=path,
+                    label=key,
                     help=hint,
                     schema=desc.get("x-schema") or desc.get("schema"),
                 )
@@ -362,11 +363,20 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
                 return st.text_area(key, value=value, height=150, key=path, help=hint)
             return st.text_input(key, value=value, key=path, help=hint)
         if field_type == "json":
+            if desc.get("x-widget") == "spacy-models":
+                return render_spacy_models_field(
+                    value,
+                    key=path,
+                    label=key,
+                    help=hint,
+                    options=desc.get("x-options") or [],
+                )
             # For nested structures, show as an editable JSON code field
             text = render_code_field(
                 "json",
                 json.dumps(value, indent=2),
                 key=path,
+                label=key,
                 help=hint,
                 schema=desc.get("schema"),
                 allow_extra=True,

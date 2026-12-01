@@ -190,3 +190,73 @@ def test_get_settings_reads_x_schema_from_extra():
     _values, types = utils.get_settings(settings, is_selected=True)
 
     assert types["script"]["x-schema"] is x_schema
+
+
+def test_json_field_passes_its_key_as_label(monkeypatch):
+    calls = []
+
+    def fake_render(language, value, **kwargs):
+        calls.append((language, value, kwargs))
+        return '{"owner": "new"}'
+
+    monkeypatch.setattr(utils, "render_code_field", fake_render)
+    types = {"metadata": {"type": "object"}}
+
+    utils.render_json_form({"metadata": {"owner": "old"}}, types)
+
+    assert calls[0][2]["label"] == "metadata"
+
+
+def test_yaml_format_field_passes_its_key_as_label(monkeypatch):
+    calls = []
+
+    def fake_render(language, value, **kwargs):
+        calls.append((language, value, kwargs))
+        return "owner: new"
+
+    monkeypatch.setattr(utils, "render_code_field", fake_render)
+    types = {"script": {"type": "string", "format": "yaml"}}
+
+    utils.render_json_form({"script": "owner: old"}, types)
+
+    assert calls[0][2]["label"] == "script"
+
+
+def test_factory_object_property_carries_x_widget_and_x_options():
+    prop = {
+        "type": "object",
+        "x-widget": "spacy-models",
+        "x-options": ["en_core_web_lg", "it_core_news_lg"],
+    }
+    factory = SimpleNamespace(value={}, scheme={"properties": {"spacy_models": prop}})
+
+    _values, types = utils.get_factory_settings(factory, is_selected=True)
+
+    assert types["spacy_models"]["x-widget"] == "spacy-models"
+    assert types["spacy_models"]["x-options"] == ["en_core_web_lg", "it_core_news_lg"]
+
+
+def test_spacy_models_widget_dispatches_to_the_multiselect(monkeypatch):
+    calls = []
+
+    def fake_spacy(value, **kwargs):
+        calls.append((value, kwargs))
+        return {"en": "en_core_web_lg"}
+
+    monkeypatch.setattr(utils, "render_spacy_models_field", fake_spacy)
+    types = {
+        "spacy_models": {
+            "type": "object",
+            "x-widget": "spacy-models",
+            "x-options": ["en_core_web_lg", "it_core_news_lg"],
+        }
+    }
+
+    result = utils.render_json_form({"spacy_models": {"en": "en_core_web_lg"}}, types)
+
+    assert result == {"spacy_models": {"en": "en_core_web_lg"}}
+    value, kwargs = calls[0]
+    assert value == {"en": "en_core_web_lg"}
+    assert kwargs["key"] == "spacy_models"
+    assert kwargs["label"] == "spacy_models"
+    assert kwargs["options"] == ["en_core_web_lg", "it_core_news_lg"]

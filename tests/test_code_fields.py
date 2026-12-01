@@ -828,3 +828,38 @@ def test_render_code_field_merges_caller_completions(monkeypatch):
     captions = {item["caption"] for item in component.calls[0]["completions"]}
     assert "custom_key" in captions
     assert "true" in captions
+
+
+# --- label and help rendering -------------------------------------------------
+
+
+def test_render_code_field_renders_label_and_help_above_the_editor(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [event("a: 1\n")]
+
+    render_code_field("yaml", "a: 1\n", key="qa", label="Patch", help="patch help")
+
+    assert "**Patch**" in fake_st.markdowns
+    assert "patch help" in fake_st.captions
+    assert fake_st.text_area_calls == []
+
+
+def test_render_code_field_without_label_renders_no_markdown_label(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    component.responses = [event("a: 1\n")]
+
+    render_code_field("yaml", "a: 1\n", key="qa")
+
+    assert not any(text.startswith("**") for text in fake_st.markdowns)
+
+
+def test_render_code_field_fallback_keeps_the_text_area_label_only(monkeypatch):
+    fake_st = FakeStreamlit(text_area_value="fallback text")
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    monkeypatch.setitem(sys.modules, "code_editor", None)
+
+    render_code_field("yaml", "a: 1\n", key="qa", label="Patch", help="patch help")
+
+    assert fake_st.text_area_calls[0]["label"] == "Patch"
+    assert "**Patch**" not in fake_st.markdowns
+    assert fake_st.captions == ["Plain text editor: the code editor component is unavailable."]

@@ -11,9 +11,26 @@ ME = {"username": "admin", "id": "user-1", "exp": 4102444800, "agents": []}
 @pytest.fixture
 def created_agent(monkeypatch):
     """Drive the 'create agent' form up to a successful backend response."""
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "components": {
+                    "schemas": {
+                        "AgentMetadata": {"type": "object", "additionalProperties": True}
+                    }
+                }
+            }
+
+    class _Custom:
+        def get_http_session(self):
+            return type("_Session", (), {"get": staticmethod(lambda _url: _Response())})()
+
     class _Client:
         def __init__(self, *_args, **_kwargs):
-            pass
+            self.custom = _Custom()
 
         @property
         def utils(self):
@@ -27,7 +44,11 @@ def created_agent(monkeypatch):
     monkeypatch.setattr(
         utilities, "show_overlay_spinner", lambda *args, **kwargs: type("_S", (), {"empty": staticmethod(lambda: None)})()
     )
-    monkeypatch.setattr(utilities, "time", type("_T", (), {"sleep": staticmethod(lambda _s: None)}))
+    monkeypatch.setattr(
+        utilities,
+        "time",
+        type("_T", (), {"sleep": staticmethod(lambda _s: None), "time": staticmethod(lambda: 1000.0)}),
+    )
     monkeypatch.setattr(st, "text_input", lambda *args, **kwargs: "new-agent")
     monkeypatch.setattr(st, "text_area", lambda *args, **kwargs: "{}")
 

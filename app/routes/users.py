@@ -1,7 +1,7 @@
 import json
 import logging
 import time
-from typing import Dict, List
+from typing import Any, Dict, List
 import streamlit as st
 from grinning_cat_python_sdk import GrinningCatClient
 
@@ -15,11 +15,10 @@ _METADATA_CACHE_TTL_SECONDS = 60
 def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]:
     """Return the sorted metadata keys already present on ``agent_id``'s users.
 
-    The catalog is the live union of the users' own metadata keys only: the
-    agent metadata keys (``description``/``domain``/``public``) belong to the
-    agent editor and are never offered here. The result is cached for 60
-    seconds so typing in the editor never triggers a request per keystroke.
-    When the API call fails an empty list is cached and returned.
+    The catalog is the live union of the users' own metadata keys only; the
+    known keys come from the core ``UserMetadata`` schema. The result is
+    cached for 60 seconds so typing in the editor never triggers a request per
+    keystroke. When the API call fails an empty list is cached and returned.
     """
     cache_key = f"metadata_keys::{agent_id}"
     cached = st.session_state.get(cache_key)
@@ -42,6 +41,36 @@ def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]
     keys = sorted(live)
     st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
     return keys
+
+
+def _metadata_schema(client: GrinningCatClient) -> dict[str, Any]:
+    """Return the ``UserMetadata`` JSON schema exposed by the core OpenAPI spec.
+
+    The core owns the metadata contract, so the ADMIN reads the schema from
+    ``/openapi.json`` instead of rebuilding it from the live keys. The result
+    is cached for 60 seconds; any failure degrades to an open object schema.
+    """
+    cache_key = "metadata_schema::user"
+    cached = st.session_state.get(cache_key)
+    if (
+        isinstance(cached, dict)
+        and isinstance(cached.get("schema"), dict)
+        and time.time() - cached.get("ts", 0) < _METADATA_CACHE_TTL_SECONDS
+    ):
+        return cached["schema"]
+    try:
+        response = client.custom.get_http_session().get("/openapi.json")
+        response.raise_for_status()
+        schema = response.json()["components"]["schemas"]["UserMetadata"]
+        if not isinstance(schema, dict):
+            raise ValueError("UserMetadata is not a JSON object")
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not load the UserMetadata schema from /openapi.json: %s", exc
+        )
+        schema = {"type": "object", "additionalProperties": True}
+    st.session_state[cache_key] = {"ts": time.time(), "schema": schema}
+    return schema
 
 
 def _metadata_completions(keys: List[str]) -> List[Dict[str, str]]:
@@ -107,18 +136,13 @@ def _create_user(agent_id: str, cookie_me: Dict):
         password = st.text_input("Password", type="password")
 
         catalog = _metadata_key_catalog(client, agent_id)
-        metadata_schema = {
-            "type": "object",
-            "additionalProperties": True,
-            "properties": {key: {} for key in catalog},
-        }
         metadata = render_code_field(
             "json",
             "{}",
             key=f"create_user_metadata_{st.session_state['user_form_key']}",
             label="User Metadata (JSON)",
             help="Known keys: " + ", ".join(catalog),
-            schema=metadata_schema,
+            schema=_metadata_schema(client),
             completions=_metadata_completions(catalog),
         )
 
@@ -293,18 +317,13 @@ def _update_user(agent_id: str, user_id: str, cookie_me: Dict):
         )
 
         catalog = _metadata_key_catalog(client, agent_id)
-        metadata_schema = {
-            "type": "object",
-            "additionalProperties": True,
-            "properties": {key: {} for key in catalog},
-        }
         new_metadata = render_code_field(
             "json",
             json.dumps(user_data.metadata, indent=2) if user_data.metadata else "{}",
             key=f"update_user_metadata_{user_id}",
             label="User Metadata (JSON)",
             help="Known keys: " + ", ".join(catalog),
-            schema=metadata_schema,
+            schema=_metadata_schema(client),
             completions=_metadata_completions(catalog),
         )
 

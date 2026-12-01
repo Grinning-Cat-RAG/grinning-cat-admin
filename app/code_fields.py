@@ -324,14 +324,16 @@ def merge_completions(*groups) -> list[dict]:
 
 
 def _schema_property_meta(prop: dict) -> str:
-    """Return a property's description, falling back to its JSON type."""
-    description = prop.get("description")
-    if isinstance(description, str) and description:
-        return description
+    """Return the property's short JSON type label for the completion popup.
+
+    The full description is too wide for the Ace popup meta column and clips
+    the caption, so it stays in the syntax help instead; the popup shows only
+    the compact value type (``int``, ``float``, ``str``, ...).
+    """
     prop_type = prop.get("type")
     if isinstance(prop_type, str) and prop_type:
-        return prop_type
-    return ""
+        return _JSON_TYPE_LABELS.get(prop_type, "value")
+    return "value"
 
 
 def schema_to_completions(

@@ -259,23 +259,41 @@ SCHEMA = {
 }
 
 
-def test_schema_to_completions_uses_description_then_type_as_meta():
+def test_schema_to_completions_uses_type_label_as_meta():
     items = schema_to_completions(SCHEMA)
     by_caption = {item["caption"]: item for item in items}
     assert by_caption["metadata"] == {
         "caption": "metadata",
         "value": "metadata: ",
-        "meta": "Agent metadata",
+        "meta": "dict",
         "score": 1000,
     }
     assert by_caption["active_plugins"] == {
         "caption": "active_plugins",
         "value": "active_plugins: ",
-        "meta": "object",
+        "meta": "dict",
         "score": 1000,
     }
     assert by_caption["fast"] == {"caption": "fast", "value": "fast", "meta": "enum", "score": 900}
     assert by_caption["slow"] == {"caption": "slow", "value": "slow", "meta": "enum", "score": 900}
+
+
+def test_schema_to_completions_meta_is_short_type_label_not_description():
+    schema = {
+        "type": "object",
+        "properties": {
+            "max_connection_pool_size": {"type": "integer", "description": "Pool size"},
+            "connection_acquisition_timeout": {"type": "number"},
+            "trust": {"type": "string"},
+            "encrypted": {"type": "boolean"},
+        },
+    }
+    by_caption = {item["caption"]: item for item in schema_to_completions(schema)}
+    assert by_caption["max_connection_pool_size"]["meta"] == "int"
+    assert by_caption["max_connection_pool_size"]["meta"] != "Pool size"
+    assert by_caption["connection_acquisition_timeout"]["meta"] == "float"
+    assert by_caption["trust"]["meta"] == "str"
+    assert by_caption["encrypted"]["meta"] == "bool"
 
 
 def test_schema_to_completions_merges_existing_and_document_keys():
@@ -299,8 +317,8 @@ def test_schema_to_completions_dedupes_with_schema_winning():
 def test_schema_to_completions_prefixes_schema_derived_meta():
     items = schema_to_completions(SCHEMA, existing_keys=["llm"], schema_meta_prefix="schema")
     by_caption = {item["caption"]: item for item in items}
-    assert by_caption["metadata"]["meta"] == "schema Agent metadata"
-    assert by_caption["active_plugins"]["meta"] == "schema object"
+    assert by_caption["metadata"]["meta"] == "schema dict"
+    assert by_caption["active_plugins"]["meta"] == "schema dict"
     assert by_caption["fast"]["meta"] == "schema enum"
     assert by_caption["llm"]["meta"] == "existing"
 
@@ -317,7 +335,7 @@ def test_schema_to_completions_tolerates_malformed_input():
     assert schema_to_completions({"type": "object"}) == []
     assert schema_to_completions({"properties": []}) == []
     assert schema_to_completions({"properties": {"mode": {"enum": "fast"}}}) == [
-        {"caption": "mode", "value": "mode: ", "meta": "", "score": 1000}
+        {"caption": "mode", "value": "mode: ", "meta": "value", "score": 1000}
     ]
     assert schema_to_completions(None, existing_keys=None, document_keys=None) == []
 
@@ -325,14 +343,14 @@ def test_schema_to_completions_tolerates_malformed_input():
 def test_schema_to_completions_json_quotes_property_keys():
     schema = {"type": "object", "properties": {"description": {"type": "string"}}}
     assert schema_to_completions(schema, language="json") == [
-        {"caption": "description", "value": '"description": ', "meta": "string", "score": 1000}
+        {"caption": "description", "value": '"description": ', "meta": "str", "score": 1000}
     ]
 
 
 def test_schema_to_completions_defaults_to_yaml_unquoted_keys():
     schema = {"type": "object", "properties": {"description": {"type": "string"}}}
     assert schema_to_completions(schema) == [
-        {"caption": "description", "value": "description: ", "meta": "string", "score": 1000}
+        {"caption": "description", "value": "description: ", "meta": "str", "score": 1000}
     ]
     assert schema_to_completions(schema, language="yaml")[0]["value"] == "description: "
 

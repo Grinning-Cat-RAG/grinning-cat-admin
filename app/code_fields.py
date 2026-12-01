@@ -432,12 +432,7 @@ def schema_to_snippet(schema: dict | None, name: str, *, language: str = "yaml")
 # --- Streamlit rendering ------------------------------------------------------
 
 _SYNTAX_HELP: dict[str, str] = {
-    "json": (
-        "- Objects: `{\"key\": \"value\"}`\n"
-        "- Arrays: `[\"item\", \"item\"]`\n"
-        "- Strings: `\"text\"` (double quotes)\n"
-        "- Booleans: `true` / `false`; null: `null`"
-    ),
+    "json": "",
     "yaml": (
         "- Mappings: `key: value`\n"
         "- Sequences: `- item`\n"
@@ -447,12 +442,23 @@ _SYNTAX_HELP: dict[str, str] = {
 }
 
 
+_JSON_TYPE_LABELS: dict[str, str] = {
+    "integer": "int",
+    "number": "float",
+    "boolean": "bool",
+    "string": "str",
+    "array": "list",
+    "object": "dict",
+}
+
+
 def render_syntax_help(language: str, schema: dict | None = None) -> None:
     """Render a collapsible per-language cheat-sheet under the editor.
 
     When ``schema`` carries ``properties``, a ``Known keys`` section lists each
-    key with its description (or JSON type) so the field's accepted keys are
-    visible without opening the completion popup.
+    key with its readable JSON type and, when present, its description, so the
+    field's accepted keys and value types are visible without opening the
+    completion popup.
     """
     import streamlit as st
 
@@ -465,17 +471,16 @@ def render_syntax_help(language: str, schema: dict | None = None) -> None:
                 if not isinstance(key, str) or not key:
                     continue
                 prop = prop if isinstance(prop, dict) else {}
+                prop_type = prop.get("type")
+                type_label = _JSON_TYPE_LABELS.get(prop_type, "value") if isinstance(prop_type, str) else "value"
+                bullet = f"- `{key}` — {type_label}"
                 description = prop.get("description")
-                if not isinstance(description, str) or not description:
-                    description = prop.get("type")
-                if not isinstance(description, str) or not description:
-                    description = "value"
-                bullets.append(f"- `{key}` — {description}")
+                if isinstance(description, str) and description:
+                    bullet += f" — {description}"
+                bullets.append(bullet)
             if bullets:
                 st.markdown("\n".join(["**Known keys**", *bullets]))
-        st.markdown(
-            "Start typing to see completions; Ctrl-J opens the completion popup; snippets are available."
-        )
+        st.markdown("Start typing to see completions; snippets are available.")
 
 
 def render_code_field(
@@ -552,11 +557,6 @@ def render_code_field(
             props={"annotations": annotations},
             snippets=[SNIPPETS[language], ""],
             completions=merged,
-            keybindings={
-                "completer": [
-                    {"name": "startAutocomplete", "bindkey": {"win": "Ctrl-J", "mac": "Ctrl-J"}}
-                ]
-            },
         )
     except Exception as exc:
         logging.getLogger(__name__).warning("code editor unavailable: %s", exc)

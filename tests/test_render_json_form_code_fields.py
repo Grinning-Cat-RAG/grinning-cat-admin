@@ -222,44 +222,48 @@ def test_yaml_format_field_passes_its_key_as_label(monkeypatch):
     assert calls[0][2]["label"] == "script"
 
 
-def test_factory_object_property_carries_x_widget_and_x_options():
+def test_factory_object_property_carries_x_widget_x_options_and_x_key_map():
     prop = {
         "type": "object",
-        "x-widget": "spacy-models",
+        "x-widget": "multiselect",
         "x-options": ["en_core_web_lg", "it_core_news_lg"],
+        "x-key-map": {"en_core_web_lg": "en", "it_core_news_lg": "it"},
     }
-    factory = SimpleNamespace(value={}, scheme={"properties": {"spacy_models": prop}})
+    factory = SimpleNamespace(value={}, scheme={"properties": {"models": prop}})
 
     _values, types = utils.get_factory_settings(factory, is_selected=True)
 
-    assert types["spacy_models"]["x-widget"] == "spacy-models"
-    assert types["spacy_models"]["x-options"] == ["en_core_web_lg", "it_core_news_lg"]
+    assert types["models"]["x-widget"] == "multiselect"
+    assert types["models"]["x-options"] == ["en_core_web_lg", "it_core_news_lg"]
+    assert types["models"]["x-key-map"] == {"en_core_web_lg": "en", "it_core_news_lg": "it"}
 
 
-def test_spacy_models_widget_dispatches_to_the_multiselect(monkeypatch):
+def test_multiselect_widget_dispatches_to_the_generic_field(monkeypatch):
     calls = []
 
-    def fake_spacy(value, **kwargs):
+    def fake_multiselect(value, **kwargs):
         calls.append((value, kwargs))
         return {"en": "en_core_web_lg"}
 
-    monkeypatch.setattr(utils, "render_spacy_models_field", fake_spacy)
+    monkeypatch.setattr(utils, "render_multiselect_field", fake_multiselect)
     types = {
-        "spacy_models": {
+        "models": {
             "type": "object",
-            "x-widget": "spacy-models",
+            "x-widget": "multiselect",
             "x-options": ["en_core_web_lg", "it_core_news_lg"],
+            "x-key-map": {"en_core_web_lg": "en", "it_core_news_lg": "it"},
         }
     }
 
-    result = utils.render_json_form({"spacy_models": {"en": "en_core_web_lg"}}, types)
+    result = utils.render_json_form({"models": {"en": "en_core_web_lg"}}, types)
 
-    assert result == {"spacy_models": {"en": "en_core_web_lg"}}
+    assert result == {"models": {"en": "en_core_web_lg"}}
     value, kwargs = calls[0]
     assert value == {"en": "en_core_web_lg"}
-    assert kwargs["key"] == "spacy_models"
-    assert kwargs["label"] == "spacy_models"
+    assert kwargs["key"] == "models"
+    assert kwargs["label"] == "models"
     assert kwargs["options"] == ["en_core_web_lg", "it_core_news_lg"]
+    assert kwargs["key_map"] == {"en_core_web_lg": "en", "it_core_news_lg": "it"}
 
 
 def test_lines_widget_dispatches_to_the_lines_field(monkeypatch):

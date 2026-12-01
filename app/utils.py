@@ -15,7 +15,7 @@ from app.code_fields import (
     language_for_format,
     render_code_field,
     render_lines_field,
-    render_spacy_models_field,
+    render_multiselect_field,
 )
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.env import get_env, get_env_bool
@@ -87,7 +87,7 @@ def get_factory_settings(
                 if k not in values:
                     values[k] = v.get("default")
                 descriptor = {"type": get_type(v)}
-                for field in ("description", "enum", "format", "x-widget", "x-options"):
+                for field in ("description", "enum", "format", "x-widget", "x-options", "x-key-map"):
                     if field in v and v[field] is not None:
                         descriptor[field] = v[field]
                 if "x-schema" in v and v["x-schema"] is not None:
@@ -368,13 +368,14 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
                 return st.text_area(key, value=value, height=150, key=path, help=hint)
             return st.text_input(key, value=value, key=path, help=hint)
         if field_type == "json":
-            if desc.get("x-widget") == "spacy-models":
-                return render_spacy_models_field(
+            if desc.get("x-widget") == "multiselect":
+                return render_multiselect_field(
                     value,
                     key=path,
                     label=key,
                     help=hint,
                     options=desc.get("x-options") or [],
+                    key_map=desc.get("x-key-map") or {},
                 )
             if desc.get("x-widget") == "lines":
                 return render_lines_field(value, key=path, label=key, help=hint)

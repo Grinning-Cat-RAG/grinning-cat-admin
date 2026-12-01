@@ -588,34 +588,37 @@ def render_code_field(
     return text
 
 
-def render_spacy_models_field(
+def render_multiselect_field(
     value,
     *,
     key: str,
     label: str,
     help: str | None = None,
     options=(),
+    key_map=None,
 ) -> dict:
-    """Render a spaCy model catalog as a multiselect and return ``{lang: model}``.
+    """Render a declared option catalog as a multiselect and return ``{key: option}``.
 
-    ``value`` is the saved ``{language: model}`` mapping. The options are the
-    curated catalog plus every model already saved, so an unknown current model
-    is never silently dropped. The multiselect key is the field path, so the
-    widget state survives form reruns. When two selected models share a
-    language prefix, the last one wins and a warning says so.
+    ``value`` is the saved ``{key: option}`` mapping. The options are the
+    declared catalog plus every option already saved, so an unknown current
+    value is never silently dropped. The multiselect key is the field path, so
+    the widget state survives form reruns. ``key_map`` maps each option to the
+    key it is stored under (an option missing from the map maps to itself).
+    When two selected options map to the same key, the last one wins and a
+    warning says so.
     """
     import streamlit as st
 
     current = value or {}
     options = sorted(set(options) | set(current.values()))
-    selected = [model for model in current.values() if model in options]
+    selected = [option for option in current.values() if option in options]
     chosen = st.multiselect(label, options=options, default=selected, key=key, help=help)
     result = {}
-    for model in chosen:
-        lang = model.split("_")[0]
-        if lang in result:
-            st.warning(f"One model per language: keeping {model} for '{lang}'")
-        result[lang] = model
+    for option in chosen:
+        mapped = (key_map or {}).get(option, option)
+        if mapped in result:
+            st.warning(f"One value per key: keeping {option} for '{mapped}'")
+        result[mapped] = option
     return result
 
 

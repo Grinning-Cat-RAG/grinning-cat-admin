@@ -588,3 +588,23 @@ def render_spacy_models_field(
             st.warning(f"One model per language: keeping {model} for '{lang}'")
         result[lang] = model
     return result
+
+
+def render_lines_field(
+    value,
+    *,
+    key: str,
+    label: str,
+    help: str | None = None,
+) -> list[str]:
+    """Render a list of strings as a text area, one entry per line.
+
+    ``value`` is the saved list: it is joined with newlines for the widget. The
+    returned list strips each line, drops blank lines, and preserves order. The
+    text area key is the field path, so the widget state survives form reruns.
+    """
+    import streamlit as st
+
+    current = "\n".join(value or []) if isinstance(value, (list, tuple)) else str(value or "")
+    text = st.text_area(label, value=current, height=150, key=key, help=help)
+    return [line.strip() for line in text.splitlines() if line.strip()]

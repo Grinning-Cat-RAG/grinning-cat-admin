@@ -11,7 +11,12 @@ from grinning_cat_python_sdk import GrinningCatClient, Configuration
 from grinning_cat_python_sdk.models.api.factories import FactoryObjectSettingOutput
 from streamlit_js_eval import get_local_storage, set_local_storage, remove_local_storage, streamlit_js_eval
 
-from app.code_fields import language_for_format, render_code_field, render_spacy_models_field
+from app.code_fields import (
+    language_for_format,
+    render_code_field,
+    render_lines_field,
+    render_spacy_models_field,
+)
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.env import get_env, get_env_bool
 
@@ -371,6 +376,8 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
                     help=hint,
                     options=desc.get("x-options") or [],
                 )
+            if desc.get("x-widget") == "lines":
+                return render_lines_field(value, key=path, label=key, help=hint)
             # For nested structures, show as an editable JSON code field
             text = render_code_field(
                 "json",
@@ -378,7 +385,7 @@ def render_json_form(data: Dict, types: Dict, prefix: str = "") -> Dict:
                 key=path,
                 label=key,
                 help=hint,
-                schema=desc.get("schema"),
+                schema=desc.get("x-schema") or desc.get("schema"),
                 allow_extra=True,
             )
             try:

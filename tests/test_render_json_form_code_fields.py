@@ -260,3 +260,87 @@ def test_spacy_models_widget_dispatches_to_the_multiselect(monkeypatch):
     assert kwargs["key"] == "spacy_models"
     assert kwargs["label"] == "spacy_models"
     assert kwargs["options"] == ["en_core_web_lg", "it_core_news_lg"]
+
+
+def test_lines_widget_dispatches_to_the_lines_field(monkeypatch):
+    calls = []
+
+    def fake_lines(value, **kwargs):
+        calls.append((value, kwargs))
+        return ["a", "b"]
+
+    monkeypatch.setattr(utils, "render_lines_field", fake_lines)
+    types = {"patterns": {"type": "array", "x-widget": "lines"}}
+
+    result = utils.render_json_form({"patterns": ["old"]}, types)
+
+    assert result == {"patterns": ["a", "b"]}
+    value, kwargs = calls[0]
+    assert value == ["old"]
+    assert kwargs["key"] == "patterns"
+    assert kwargs["label"] == "patterns"
+
+
+def test_lines_widget_does_not_use_the_json_editor(monkeypatch):
+    calls = []
+    monkeypatch.setattr(utils, "render_code_field", lambda *a, **k: calls.append(a) or "[]")
+    monkeypatch.setattr(utils, "render_lines_field", lambda value, **kwargs: ["a"])
+
+    types = {"patterns": {"type": "array", "x-widget": "lines"}}
+    utils.render_json_form({"patterns": []}, types)
+
+    assert calls == [], "x-widget lines must not fall through to the JSON editor"
+
+
+def test_json_field_prefers_x_schema_over_the_raw_property_schema(monkeypatch):
+    calls = []
+
+    def fake_render(language, value, **kwargs):
+        calls.append((language, value, kwargs))
+        return '{"max_connection_pool_size": 10}'
+
+    monkeypatch.setattr(utils, "render_code_field", fake_render)
+    raw_schema = {"type": "object", "additionalProperties": True}
+    curated_schema = {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {"max_connection_pool_size": {"type": "integer"}},
+    }
+    types = {"neo4j_kwargs": {"type": "object", "schema": raw_schema, "x-schema": curated_schema}}
+
+    result = utils.render_json_form({"neo4j_kwargs": {}}, types)
+
+    assert result == {"neo4j_kwargs": {"max_connection_pool_size": 10}}
+    assert calls[0][2]["schema"] is curated_schema
+
+
+def test_json_field_falls_back_to_the_raw_schema_without_x_schema(monkeypatch):
+    calls = []
+
+    def fake_render(language, value, **kwargs):
+        calls.append((language, value, kwargs))
+        return "{}"
+
+    monkeypatch.setattr(utils, "render_code_field", fake_render)
+    raw_schema = {"type": "object", "properties": {"owner": {"type": "string"}}}
+    types = {"metadata": {"type": "object", "schema": raw_schema}}
+
+    utils.render_json_form({"metadata": {}}, types)
+
+    assert calls[0][2]["schema"] is raw_schema
+
+
+def test_lines_widget_dispatches_for_a_dict_value_too(monkeypatch):
+    calls = []
+
+    def fake_lines(value, **kwargs):
+        calls.append((value, kwargs))
+        return ["a"]
+
+    monkeypatch.setattr(utils, "render_lines_field", fake_lines)
+    types = {"patterns": {"type": "object", "x-widget": "lines"}}
+
+    result = utils.render_json_form({"patterns": {"old": 1}}, types)
+
+    assert result == {"patterns": ["a"]}
+    assert calls[0][0] == {"old": 1}

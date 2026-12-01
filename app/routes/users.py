@@ -9,16 +9,17 @@ from app.code_fields import render_code_field
 from app.constants import DEFAULT_SYSTEM_KEY
 from app.utils import show_overlay_spinner, build_client_configuration, run_toast, has_access
 
-_METADATA_SEED_KEYS = {"description", "domain", "public"}
 _METADATA_CACHE_TTL_SECONDS = 60
 
 
 def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]:
-    """Return the sorted metadata keys known for ``agent_id``.
+    """Return the sorted metadata keys already present on ``agent_id``'s users.
 
-    The seed keys are always offered; the keys already present on the agent's
-    users extend them. The result is cached for 60 seconds so typing in the
-    editor never triggers a request per keystroke.
+    The catalog is the live union of the users' own metadata keys only: the
+    agent metadata keys (``description``/``domain``/``public``) belong to the
+    agent editor and are never offered here. The result is cached for 60
+    seconds so typing in the editor never triggers a request per keystroke.
+    When the API call fails an empty list is cached and returned.
     """
     cache_key = f"metadata_keys::{agent_id}"
     cached = st.session_state.get(cache_key)
@@ -35,10 +36,10 @@ def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]
         logging.getLogger(__name__).warning(
             "Could not load metadata keys for agent %s: %s", agent_id, exc
         )
-        keys = sorted(_METADATA_SEED_KEYS)
+        keys = []
         st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
         return keys
-    keys = sorted(_METADATA_SEED_KEYS | live)
+    keys = sorted(live)
     st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
     return keys
 

@@ -1,8 +1,9 @@
-"""Tests for the JSON metadata code field and its live key catalog.
+"""Tests for the JSON metadata code field and its live user key catalog.
 
-The catalog is seeded with the keys the agent UI documents and extended with
-the keys already present on the agent's users, cached for 60 seconds so typing
-in the editor never triggers a request per keystroke.
+The user catalog is the live union of the keys already present on the agent's
+users - never the agent metadata seed (``description``/``domain``/``public``)
+- cached for 60 seconds so typing in the editor never triggers a request per
+keystroke. The agent seed belongs to ``app/routes/utilities.py``.
 """
 
 import contextlib
@@ -14,7 +15,7 @@ import streamlit as st
 
 from app.routes import users
 
-SEED = ["description", "domain", "public"]
+AGENT_SEED = ["description", "domain", "public"]
 
 
 class _FakeUsersEndpoint:
@@ -111,7 +112,7 @@ def _install_ui(monkeypatch, *, render_result="{}", text_input="alice"):
 # --- _metadata_key_catalog ----------------------------------------------------
 
 
-def test_metadata_key_catalog_unions_seed_and_live_keys_sorted_and_deduped(session_state):
+def test_metadata_key_catalog_returns_only_live_user_keys_sorted_and_deduped(session_state):
     endpoint = _FakeUsersEndpoint(
         [
             _user({"owner": "a", "description": "x"}),
@@ -123,8 +124,25 @@ def test_metadata_key_catalog_unions_seed_and_live_keys_sorted_and_deduped(sessi
 
     keys = users._metadata_key_catalog(_FakeClient(endpoint), "agent-1")
 
-    assert keys == ["description", "domain", "owner", "public"]
+    assert keys == ["description", "domain", "owner"]
     assert endpoint.get_users_calls == ["agent-1"]
+
+
+def test_metadata_key_catalog_does_not_include_the_agent_seed_keys(session_state):
+    endpoint = _FakeUsersEndpoint([_user({"owner": "a"})])
+
+    keys = users._metadata_key_catalog(_FakeClient(endpoint), "agent-1")
+
+    assert keys == ["owner"]
+    assert not set(AGENT_SEED) & set(keys)
+
+
+def test_metadata_key_catalog_keeps_seed_lookalikes_that_are_live_user_keys(session_state):
+    endpoint = _FakeUsersEndpoint([_user({"description": "x", "public": True})])
+
+    keys = users._metadata_key_catalog(_FakeClient(endpoint), "agent-1")
+
+    assert keys == ["description", "public"]
 
 
 def test_metadata_key_catalog_caches_so_the_second_call_does_not_refetch(session_state, monkeypatch):
@@ -137,7 +155,7 @@ def test_metadata_key_catalog_caches_so_the_second_call_does_not_refetch(session
     now[0] += 59
     second = users._metadata_key_catalog(client, "agent-1")
 
-    assert first == second == ["description", "domain", "owner", "public"]
+    assert first == second == ["owner"]
     assert len(endpoint.get_users_calls) == 1
     assert session_state["metadata_keys::agent-1"]["keys"] == first
 
@@ -155,17 +173,17 @@ def test_metadata_key_catalog_refetches_after_the_60s_ttl(session_state, monkeyp
     assert len(endpoint.get_users_calls) == 2
 
 
-def test_metadata_key_catalog_falls_back_to_the_seed_on_api_failure(session_state, caplog):
+def test_metadata_key_catalog_returns_an_empty_list_on_api_failure(session_state, caplog):
     endpoint = _FakeUsersEndpoint(error=RuntimeError("boom"))
 
     with caplog.at_level("WARNING", logger="app.routes.users"):
         keys = users._metadata_key_catalog(_FakeClient(endpoint), "agent-1")
 
-    assert keys == SEED
+    assert keys == []
     assert any("metadata" in record.message.lower() for record in caplog.records)
 
 
-def test_metadata_key_catalog_caches_the_seed_fallback_on_api_failure(session_state, monkeypatch):
+def test_metadata_key_catalog_caches_the_empty_fallback_on_api_failure(session_state, monkeypatch):
     endpoint = _FakeUsersEndpoint(error=RuntimeError("boom"))
     client = _FakeClient(endpoint)
     now = [1000.0]
@@ -175,9 +193,9 @@ def test_metadata_key_catalog_caches_the_seed_fallback_on_api_failure(session_st
     now[0] += 59
     second = users._metadata_key_catalog(client, "agent-1")
 
-    assert first == second == SEED
+    assert first == second == []
     assert len(endpoint.get_users_calls) == 1
-    assert session_state["metadata_keys::agent-1"]["keys"] == SEED
+    assert session_state["metadata_keys::agent-1"]["keys"] == []
 
 
 # --- _metadata_completions ----------------------------------------------------
@@ -210,15 +228,13 @@ def test_create_user_renders_the_json_code_field_with_catalog_completions(
     assert value == "{}"
     assert kwargs["key"] == "create_user_metadata_3"
     assert kwargs["label"] == "User Metadata (JSON)"
-    assert kwargs["help"] == "Known keys: description, domain, owner, public"
+    assert kwargs["help"] == "Known keys: owner"
     assert kwargs["schema"] == {
         "type": "object",
         "additionalProperties": True,
-        "properties": {"description": {}, "domain": {}, "owner": {}, "public": {}},
+        "properties": {"owner": {}},
     }
-    assert kwargs["completions"] == users._metadata_completions(
-        ["description", "domain", "owner", "public"]
-    )
+    assert kwargs["completions"] == users._metadata_completions(["owner"])
     assert endpoint.posted[0]["metadata"] == {}
 
 
@@ -244,15 +260,13 @@ def test_update_user_renders_the_json_code_field_with_catalog_completions(
     assert value == json.dumps({"owner": "a"}, indent=2)
     assert kwargs["key"] == "update_user_metadata_user-1"
     assert kwargs["label"] == "User Metadata (JSON)"
-    assert kwargs["help"] == "Known keys: description, domain, owner, public"
+    assert kwargs["help"] == "Known keys: owner"
     assert kwargs["schema"] == {
         "type": "object",
         "additionalProperties": True,
-        "properties": {"description": {}, "domain": {}, "owner": {}, "public": {}},
+        "properties": {"owner": {}},
     }
-    assert kwargs["completions"] == users._metadata_completions(
-        ["description", "domain", "owner", "public"]
-    )
+    assert kwargs["completions"] == users._metadata_completions(["owner"])
     assert endpoint.updated[0]["metadata"] == {}
 
 
@@ -273,7 +287,7 @@ def test_create_user_invalid_json_keeps_the_existing_warning(
     assert endpoint.posted[0]["metadata"] == {}
 
 
-def test_create_user_schema_is_free_form_and_lists_the_seed_keys(
+def test_create_user_schema_is_free_form_and_lists_only_live_keys(
     monkeypatch, session_state, no_rerun
 ):
     endpoint = _FakeUsersEndpoint([])
@@ -285,11 +299,12 @@ def test_create_user_schema_is_free_form_and_lists_the_seed_keys(
 
     schema = calls[0][2]["schema"]
     assert schema["additionalProperties"] is True
-    assert set(SEED) <= set(schema["properties"])
-    assert all(prop == {} for prop in schema["properties"].values())
+    assert schema["properties"] == {}
+    assert calls[0][2]["help"] == "Known keys: "
+    assert not set(AGENT_SEED) & set(schema["properties"])
 
 
-def test_update_user_schema_is_free_form_and_lists_the_seed_keys(
+def test_update_user_schema_is_free_form_and_lists_only_live_keys(
     monkeypatch, session_state, no_rerun
 ):
     user_data = SimpleNamespace(
@@ -306,8 +321,9 @@ def test_update_user_schema_is_free_form_and_lists_the_seed_keys(
 
     schema = calls[0][2]["schema"]
     assert schema["additionalProperties"] is True
-    assert set(SEED) <= set(schema["properties"])
-    assert all(prop == {} for prop in schema["properties"].values())
+    assert schema["properties"] == {}
+    assert calls[0][2]["help"] == "Known keys: "
+    assert not set(AGENT_SEED) & set(schema["properties"])
 
 
 def test_metadata_schema_with_an_empty_catalog_still_accepts_free_keys(

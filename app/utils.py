@@ -102,6 +102,21 @@ def _get_all_agents_names(cookie_me: Dict) -> List[str]:
     return [agent["agent_name"] for agent in cookie_me.get("agents", [])]
 
 
+def get_agent_user_id(cookie_me: Dict | None, agent_id: str) -> str | None:
+    """Return the logged-in user's id for the given agent, or None if unknown."""
+    if not cookie_me:
+        return None
+
+    agent_match = next(
+        (agent for agent in cookie_me.get("agents", []) if agent.get("agent_name") == agent_id),
+        None,
+    )
+    if not agent_match:
+        return None
+
+    return (agent_match.get("user") or {}).get("id")
+
+
 def build_agents_options_select(cookie_me: Dict, excluded_agents: List[str] | None = None) -> Dict[str, str]:
     agents = _get_all_agents_names(cookie_me)
     return {

@@ -354,6 +354,11 @@ def schema_to_completions(
     def key_value(key: str) -> str:
         return f'"{key}": ' if language == "json" else f"{key}: "
 
+    def enum_value(option) -> str:
+        if language == "json" and isinstance(option, str):
+            return f'"{option}"'
+        return str(option)
+
     property_items: list[dict] = []
     enum_items: list[dict] = []
     properties = schema.get("properties") if isinstance(schema, dict) else None
@@ -376,7 +381,7 @@ def schema_to_completions(
                     enum_items.append(
                         {
                             "caption": str(option),
-                            "value": str(option),
+                            "value": enum_value(option),
                             "meta": prefix + "enum",
                             "score": 900,
                         }

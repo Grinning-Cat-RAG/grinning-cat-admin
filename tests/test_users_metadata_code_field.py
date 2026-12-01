@@ -165,6 +165,21 @@ def test_metadata_key_catalog_falls_back_to_the_seed_on_api_failure(session_stat
     assert any("metadata" in record.message.lower() for record in caplog.records)
 
 
+def test_metadata_key_catalog_caches_the_seed_fallback_on_api_failure(session_state, monkeypatch):
+    endpoint = _FakeUsersEndpoint(error=RuntimeError("boom"))
+    client = _FakeClient(endpoint)
+    now = [1000.0]
+    monkeypatch.setattr(users, "time", SimpleNamespace(time=lambda: now[0], sleep=lambda _seconds: None))
+
+    first = users._metadata_key_catalog(client, "agent-1")
+    now[0] += 59
+    second = users._metadata_key_catalog(client, "agent-1")
+
+    assert first == second == SEED
+    assert len(endpoint.get_users_calls) == 1
+    assert session_state["metadata_keys::agent-1"]["keys"] == SEED
+
+
 # --- _metadata_completions ----------------------------------------------------
 
 

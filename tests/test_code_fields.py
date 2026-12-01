@@ -351,6 +351,29 @@ def test_schema_to_completions_json_quotes_existing_and_document_keys():
     assert by_caption["domain"]["score"] == 800
 
 
+def test_schema_to_completions_json_quotes_string_enum_values():
+    schema = {"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast", "slow"]}}}
+    items = schema_to_completions(schema, language="json")
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["fast"]["value"] == '"fast"'
+    assert by_caption["slow"]["value"] == '"slow"'
+
+
+def test_schema_to_completions_json_keeps_numeric_enum_values_bare():
+    schema = {"type": "object", "properties": {"level": {"type": "integer", "enum": [1, 2]}}}
+    items = schema_to_completions(schema, language="json")
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["1"]["value"] == "1"
+    assert by_caption["2"]["value"] == "2"
+
+
+def test_schema_to_completions_yaml_keeps_string_enum_values_bare():
+    schema = {"type": "object", "properties": {"mode": {"type": "string", "enum": ["fast"]}}}
+    items = schema_to_completions(schema, language="yaml")
+    by_caption = {item["caption"]: item for item in items}
+    assert by_caption["fast"]["value"] == "fast"
+
+
 def test_normalize_completions_accepts_strings_and_dicts():
     items = normalize_completions(["foo", {"caption": "bar", "value": "bar"}])
     assert items == [

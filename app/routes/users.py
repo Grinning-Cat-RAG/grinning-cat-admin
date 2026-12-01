@@ -35,7 +35,9 @@ def _metadata_key_catalog(client: GrinningCatClient, agent_id: str) -> List[str]
         logging.getLogger(__name__).warning(
             "Could not load metadata keys for agent %s: %s", agent_id, exc
         )
-        return sorted(_METADATA_SEED_KEYS)
+        keys = sorted(_METADATA_SEED_KEYS)
+        st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
+        return keys
     keys = sorted(_METADATA_SEED_KEYS | live)
     st.session_state[cache_key] = {"ts": time.time(), "keys": keys}
     return keys

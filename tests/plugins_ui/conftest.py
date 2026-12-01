@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,12 @@ if str(REPO_ROOT) not in sys.path:
 from app.plugins_ui import discovery, registry  # noqa: E402
 
 CORE_EXAMPLE = (
-    Path("/root/git/grinning-cat-core/docs/plugins/plugin-ui/examples/ui.json")
+    Path(
+        os.environ.get(
+            "GRINNING_CAT_CORE_PATH", REPO_ROOT.parent / "grinning-cat-core"
+        )
+    )
+    / "docs/plugins/plugin-ui/examples/ui.json"
 )
 
 # Copy of the canonical example in grinning-cat-core/docs/plugins/plugin-ui.

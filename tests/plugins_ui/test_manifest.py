@@ -41,7 +41,8 @@ def test_load_manifest_accepts_canonical_example(plugin_root: Path) -> None:
 def test_load_manifest_accepts_core_examples_file(
     tmp_path: Path, core_example_path: Path
 ) -> None:
-    plugin_dir = tmp_path / "cat_batch"
+    data = json.loads(core_example_path.read_text(encoding="utf-8"))
+    plugin_dir = tmp_path / data["plugin_id"]
     plugin_dir.mkdir()
     (plugin_dir / "ui.json").write_bytes(core_example_path.read_bytes())
     for relative in ("admin/pages/batch_update.py", "admin/pages/agent_tools.py"):
@@ -51,7 +52,7 @@ def test_load_manifest_accepts_core_examples_file(
 
     manifest = load_manifest(plugin_dir)
 
-    assert manifest.plugin_id == "cat_batch"
+    assert manifest.plugin_id == data["plugin_id"]
     assert len(manifest.components) == 4
 
 

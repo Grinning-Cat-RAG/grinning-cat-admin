@@ -447,13 +447,35 @@ _SYNTAX_HELP: dict[str, str] = {
 }
 
 
-def render_syntax_help(language: str) -> None:
-    """Render a collapsible per-language cheat-sheet under the editor."""
+def render_syntax_help(language: str, schema: dict | None = None) -> None:
+    """Render a collapsible per-language cheat-sheet under the editor.
+
+    When ``schema`` carries ``properties``, a ``Known keys`` section lists each
+    key with its description (or JSON type) so the field's accepted keys are
+    visible without opening the completion popup.
+    """
     import streamlit as st
 
     with st.expander(f"Syntax help: {language.upper()}", icon=":material/help:"):
         st.markdown(_SYNTAX_HELP.get(language, ""))
-        st.markdown("Ctrl+Space opens completions; snippets are available.")
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        if isinstance(properties, dict):
+            bullets: list[str] = []
+            for key, prop in properties.items():
+                if not isinstance(key, str) or not key:
+                    continue
+                prop = prop if isinstance(prop, dict) else {}
+                description = prop.get("description")
+                if not isinstance(description, str) or not description:
+                    description = prop.get("type")
+                if not isinstance(description, str) or not description:
+                    description = "value"
+                bullets.append(f"- `{key}` — {description}")
+            if bullets:
+                st.markdown("\n".join(["**Known keys**", *bullets]))
+        st.markdown(
+            "Start typing to see completions; Ctrl-J opens the completion popup; snippets are available."
+        )
 
 
 def render_code_field(
@@ -530,6 +552,11 @@ def render_code_field(
             props={"annotations": annotations},
             snippets=[SNIPPETS[language], ""],
             completions=merged,
+            keybindings={
+                "completer": [
+                    {"name": "startAutocomplete", "bindkey": {"win": "Ctrl-J", "mac": "Ctrl-J"}}
+                ]
+            },
         )
     except Exception as exc:
         logging.getLogger(__name__).warning("code editor unavailable: %s", exc)
@@ -543,7 +570,7 @@ def render_code_field(
     if no_change or not isinstance(text, str):
         if message:
             st.error(message)
-        render_syntax_help(language)
+        render_syntax_help(language, schema=schema)
         return current
     if language == "yaml":
         annotations, message = validate_yaml(text, schema, allow_extra=allow_extra)
@@ -555,7 +582,7 @@ def render_code_field(
     if message:
         st.error(message)
     st.session_state[key] = text
-    render_syntax_help(language)
+    render_syntax_help(language, schema=schema)
     return text
 
 

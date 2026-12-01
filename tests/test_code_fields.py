@@ -531,7 +531,7 @@ def test_render_syntax_help_renders_expander_and_cheat_sheet(monkeypatch):
     assert fake_st.expanders[0].title == "Syntax help: JSON"
     assert fake_st.expanders[0].icon == ":material/help:"
     joined = "\n".join(fake_st.markdowns)
-    assert "Ctrl+Space opens completions; snippets are available." in joined
+    assert "Start typing to see completions; Ctrl-J opens the completion popup; snippets are available." in joined
     assert "object" in joined.lower()
     assert "array" in joined.lower()
 
@@ -546,7 +546,71 @@ def test_render_syntax_help_yaml_mentions_mappings_and_indentation(monkeypatch):
     joined = "\n".join(fake_st.markdowns)
     assert "mapping" in joined.lower()
     assert "indentation" in joined.lower()
-    assert "Ctrl+Space" in joined
+    assert "Ctrl-J" in joined
+
+
+def test_render_syntax_help_lists_schema_keys_with_description_or_type(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+    schema = {
+        "type": "object",
+        "properties": {
+            "max_connection_pool_size": {"type": "integer", "description": "Pool size"},
+            "trust": {"type": "string"},
+        },
+    }
+
+    render_syntax_help("json", schema=schema)
+
+    joined = "\n".join(fake_st.markdowns)
+    assert "**Known keys**" in joined
+    assert "- `max_connection_pool_size` — Pool size" in joined
+    assert "- `trust` — string" in joined
+
+
+def test_render_syntax_help_without_schema_has_no_known_keys(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+
+    render_syntax_help("json")
+
+    joined = "\n".join(fake_st.markdowns)
+    assert "Known keys" not in joined
+
+
+def test_render_syntax_help_hint_mentions_ctrl_j_and_not_ctrl_space(monkeypatch):
+    fake_st = FakeStreamlit()
+    monkeypatch.setitem(sys.modules, "streamlit", fake_st)
+
+    render_syntax_help("json")
+
+    joined = "\n".join(fake_st.markdowns)
+    assert "Ctrl-J" in joined
+    assert "Ctrl+Space" not in joined
+
+
+def test_render_code_field_passes_the_ctrl_j_completer_keybinding(monkeypatch):
+    _fake_st, component = install_fakes(monkeypatch)
+
+    render_code_field("json", "{}", key="qa")
+
+    assert component.calls[0]["keybindings"] == {
+        "completer": [
+            {"name": "startAutocomplete", "bindkey": {"win": "Ctrl-J", "mac": "Ctrl-J"}}
+        ]
+    }
+
+
+def test_render_code_field_passes_the_schema_to_the_syntax_help(monkeypatch):
+    fake_st, component = install_fakes(monkeypatch)
+    schema = {"type": "object", "properties": {"owner": {"type": "string", "description": "Owner name"}}}
+    component.responses = [{"type": "", "id": "", "text": ""}, event('{"owner": "rita"}')]
+
+    render_code_field("json", "{}", key="qa", schema=schema)
+    assert "- `owner` — Owner name" in "\n".join(fake_st.markdowns)
+
+    render_code_field("json", "{}", key="qa-event", schema=schema)
+    assert "- `owner` — Owner name" in "\n".join(fake_st.markdowns)
 
 
 def test_render_code_field_happy_path(monkeypatch):
@@ -569,7 +633,7 @@ def test_render_code_field_happy_path(monkeypatch):
     captions = {item["caption"] for item in call["completions"]}
     assert "owner" in captions
     assert fake_st.expanders and fake_st.expanders[0].title == "Syntax help: YAML"
-    assert any("Ctrl+Space" in text for text in fake_st.markdowns)
+    assert any("Ctrl-J" in text for text in fake_st.markdowns)
 
 
 def test_render_code_field_json_happy_path(monkeypatch):
@@ -626,7 +690,7 @@ def test_render_code_field_first_run_renders_syntax_help(monkeypatch):
     render_code_field("yaml", "a: 1\n", key="qa")
 
     assert fake_st.expanders and fake_st.expanders[0].title == "Syntax help: YAML"
-    assert any("Ctrl+Space" in text for text in fake_st.markdowns)
+    assert any("Ctrl-J" in text for text in fake_st.markdowns)
 
 
 def test_render_code_field_real_event_shows_only_the_new_error(monkeypatch):

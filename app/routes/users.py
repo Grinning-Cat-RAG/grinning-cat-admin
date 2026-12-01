@@ -49,6 +49,16 @@ def _metadata_completions(keys: List[str]) -> List[Dict[str, str]]:
     return [{"caption": key, "value": f'"{key}": ', "meta": "metadata"} for key in keys]
 
 
+def _permission_widget_key(user_id: str, resource: str, permission: str) -> str:
+    """Scope a permission checkbox to the user whose dialog is open.
+
+    A key shared across users (``f"{resource}_{permission}"``) makes Streamlit
+    reuse the previous user's widget state, so opening the dialog for another
+    user shows the wrong flags.
+    """
+    return f"{user_id}_{resource}_{permission}"
+
+
 def _sanitize_selected_permissions(permissions: Dict[str, List[str]]) -> Dict[str, List[str]]:
     sanitized_permissions = {}
     for resource, perms in permissions.items():
@@ -276,9 +286,11 @@ def _update_user(agent_id: str, user_id: str, cookie_me: Dict):
         st.error(f"User with ID `{user_id}` not found")
         return
 
-    with st.form("update_user_form", enter_to_submit=False):
-        new_username = st.text_input("Username", value=user_data.username)
-        new_password = st.text_input("Password (leave blank to keep current)", type="password")
+    with st.form(f"update_user_form_{user_id}", enter_to_submit=False):
+        new_username = st.text_input("Username", value=user_data.username, key=f"update_username_{user_id}")
+        new_password = st.text_input(
+            "Password (leave blank to keep current)", type="password", key=f"update_password_{user_id}"
+        )
 
         catalog = _metadata_key_catalog(client, agent_id)
         metadata_schema = {
@@ -308,7 +320,11 @@ def _update_user(agent_id: str, user_id: str, cookie_me: Dict):
             cols = st.columns(len(perms))
             permissions = []
             for i, perm in enumerate(perms):
-                is_checked = cols[i].checkbox(perm, value=perm in current_permissions.get(res, []), key=f"{res}_{perm}")
+                is_checked = cols[i].checkbox(
+                    perm,
+                    value=perm in current_permissions.get(res, []),
+                    key=_permission_widget_key(user_id, res, perm),
+                )
                 if is_checked:
                     permissions.append(perm)
             selected_permissions[res] = permissions

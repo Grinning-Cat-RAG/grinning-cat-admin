@@ -370,12 +370,6 @@ def view_plugin_details(plugin_id: str):
             for tool in tools:
                 st.write(f"- {tool['name']}")
 
-        # Forms
-        if forms := plugin_details.get("local_info", {}).get("forms"):
-            st.subheader("Forms")
-            for form in forms:
-                st.write(f"- {form['name']}")
-
         # MCP clients
         if mcp_clients := plugin_details.get("local_info", {}).get("mcp_clients"):
             st.subheader("MCP Clients")

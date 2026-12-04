@@ -97,6 +97,72 @@ The admin interface supports two ways of authenticating against Grinning Cat Cor
   the whole UI is available to anyone who can reach it. Leave it unset unless
   the UI is only exposed to trusted users.
 
+## Plugin-exported UI
+
+ADMIN renders UI that plugins export through a `ui.json` manifest. The contract
+(manifest shape, destinations, settings, limits) is owned by the core docs:
+[`docs/plugins/plugin-ui/`](https://github.com/Grinning-Cat-RAG/grinning-cat-core/tree/main/docs/plugins/plugin-ui).
+This section documents only the ADMIN side.
+
+### Environment
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GRINNING_CAT_PLUGIN_UI_DIRS` | (empty) | `os.pathsep`-separated plugin directories to scan for `ui.json`. Empty disables plugin UI. |
+| `GRINNING_CAT_PLUGIN_UI_REFRESH_SECONDS` | `60` | Discovery cache TTL. `0` disables the cache (useful in dev/QA). |
+| `GRINNING_CAT_PLUGIN_UI_REQUIRE_INSTALLED` | `true` | When true, a plugin must be active in CAT to be discovered. Set `false` only in dev. |
+
+### Sharing the plugin folder with the core
+
+ADMIN does not receive the plugin UI from the core over the network: it reads
+`ui.json` and the page modules from its own filesystem, and asks the core only
+which plugins are active for the selected agent. The plugin UI therefore works
+only when the ADMIN container mounts the same folder the core loads its plugins
+from (`/app/cat/plugins` in the core container). Without that mount, or with
+`GRINNING_CAT_PLUGIN_UI_DIRS` empty, ADMIN shows no plugin page and works as
+usual.
+
+ADMIN only reads the plugin directories: mount the shared folder read-only, for
+example in compose, using the same host folder or volume as the core:
+
+```yaml
+volumes:
+  - <core plugins folder or volume>:/opt/cat-plugins:ro
+environment:
+  GRINNING_CAT_PLUGIN_UI_DIRS: /opt/cat-plugins
+```
+
+A plugin installed through upload or the registry lands in the core's plugin
+folder, which is the same directory mounted here, so it becomes visible to ADMIN
+without a rebuild.
+
+### Destination gating
+
+ADMIN renders two destinations; a component with any other destination belongs
+to another host sharing the same manifest, and ADMIN skips it unchecked:
+
+- `admin_system` only when the selected agent is the `system` agent, the plugin
+  is active for `system`, and the user passes `has_access(permission)`.
+- `admin_agent` only when the selected agent is not `system`, the plugin is
+  active for that agent, and the user passes `has_access(permission)`.
+
+### Trust model
+
+Plugin code is trusted: an ADMIN page runs in the same trust domain as the
+plugin's Python inside CAT. Only mount plugin directories you control.
+
+### Test
+
+```bash
+pytest tests/plugins_ui
+```
+
+### Code fields
+
+Settings fields that hold JSON or YAML render a shared code editor, and plugin
+pages can call `ctx.render_code_field(...)`. The contract lives in the core
+docs: [`#code-fields-jsonyaml`](https://github.com/Grinning-Cat-RAG/grinning-cat-core/blob/main/docs/plugins/plugin-ui/README.md#code-fields-jsonyaml).
+
 ## Contributing
 
 We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for details.

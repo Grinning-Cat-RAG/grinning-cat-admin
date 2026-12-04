@@ -5,7 +5,7 @@ from grinning_cat_python_sdk import GrinningCatClient
 from grinning_cat_python_sdk.models.dtos import Message
 
 from app.constants import INTRO_MESSAGE
-from app.utils import build_client_configuration, has_access, run_toast
+from app.utils import build_client_configuration, get_agent_user_id, has_access, run_toast
 
 
 async def chat(cookie_me: Dict):
@@ -20,7 +20,9 @@ async def chat(cookie_me: Dict):
     if not (agent_id := st.session_state.get("agent_id")):
         return
 
-    if not (user_id := st.session_state.get("user_id")):
+    user_id = get_agent_user_id(cookie_me, agent_id)
+    if not user_id:
+        st.error("Could not resolve the logged-in user for this agent.")
         return
 
     messages_key = f"messages_{agent_id}_{user_id}"

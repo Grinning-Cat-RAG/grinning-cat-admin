@@ -13,12 +13,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "grinning-cat-python-sdk>=1.0.6",
+    "jsonschema>=4.26.0,<=5.0.0",
     "msgpack>=1.2.1,<=2.0.0",
     "python-dotenv>=1.2.0,<=2.0.0",
     "python-slugify>=8.0.0,<=9.0.0",
+    "pyyaml>=6.0,<7",
     "requests>=2.34.0,<=3.0.0",
     "setuptools>=83.0.0,<=84.0.0",
     "streamlit>=1.62.0,<=2.0.0",
+    "streamlit-code-editor>=0.1.22,<=0.2.0",
     "streamlit-js-eval>=1.0.0,<=2.0.0",
 ]
 

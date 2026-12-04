@@ -1,11 +1,13 @@
 import json
+import logging
 import time
-from typing import Dict
+from typing import Any, Dict
 import streamlit as st
 from grinning_cat_python_sdk import GrinningCatClient
 from grinning_cat_python_sdk.models.api.nested.plugins import PluginSettingsOutput
 from grinning_cat_python_sdk.utils import deserialize
 
+from app.code_fields import render_code_field
 from app.utils import (
     show_overlay_spinner,
     build_client_configuration,
@@ -17,6 +19,52 @@ from app.utils import (
     render_json_form,
 )
 from app.constants import DEFAULT_SYSTEM_KEY
+
+_METADATA_CACHE_TTL_SECONDS = 60
+
+
+def _agent_metadata_catalog(metadata) -> list[str]:
+    """Return the sorted live agent metadata keys.
+
+    The known keys come from the core ``AgentMetadata`` schema; this catalog
+    only feeds the completions/help with the keys already present on the agent.
+    """
+    return sorted((metadata or {}).keys())
+
+
+def _agent_metadata_schema(client: GrinningCatClient) -> dict[str, Any]:
+    """Return the ``AgentMetadata`` JSON schema exposed by the core OpenAPI spec.
+
+    The core owns the metadata contract, so the ADMIN reads the schema from
+    ``/openapi.json`` instead of rebuilding it from the live keys. The result
+    is cached for 60 seconds; any failure degrades to an open object schema.
+    """
+    cache_key = "metadata_schema::agent"
+    cached = st.session_state.get(cache_key)
+    if (
+        isinstance(cached, dict)
+        and isinstance(cached.get("schema"), dict)
+        and time.time() - cached.get("ts", 0) < _METADATA_CACHE_TTL_SECONDS
+    ):
+        return cached["schema"]
+    try:
+        response = client.custom.get_http_session().get("/openapi.json")
+        response.raise_for_status()
+        schema = response.json()["components"]["schemas"]["AgentMetadata"]
+        if not isinstance(schema, dict):
+            raise ValueError("AgentMetadata is not a JSON object")
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "Could not load the AgentMetadata schema from /openapi.json: %s", exc
+        )
+        schema = {"type": "object", "additionalProperties": True}
+    st.session_state[cache_key] = {"ts": time.time(), "schema": schema}
+    return schema
+
+
+def _agent_metadata_completions(keys) -> list[dict]:
+    """Build quoted JSON key completions for the agent metadata editor."""
+    return [{"caption": key, "value": f'"{key}": ', "meta": "metadata"} for key in keys]
 
 
 def _factory_reset(cookie_me: Dict):
@@ -253,10 +301,15 @@ def _create_agent(cookie_me: Dict):
 
     with st.form("create_agent_form", clear_on_submit=True, enter_to_submit=False):
         agent_id = st.text_input("Agent ID", help="Unique identifier for the new agent")
-        metadata = st.text_area(
-            "Agent Metadata (JSON-like string)",
-            help="Optional metadata for the agent in JSON format",
-            value="{}",
+        catalog = _agent_metadata_catalog({})
+        metadata = render_code_field(
+            "json",
+            "{}",
+            key="create_agent_metadata",
+            label="Agent Metadata (JSON)",
+            help="Known keys: " + ", ".join(catalog),
+            schema=_agent_metadata_schema(client),
+            completions=_agent_metadata_completions(catalog),
         )
 
         if not st.form_submit_button("Create Agent"):
@@ -299,10 +352,15 @@ def _update_agent(agent_id: str, metadata: Dict, cookie_me: Dict):
     st.header(f"Update Agent ID: {agent_id}")
 
     with st.form("update_agent_form", enter_to_submit=False):
-        new_metadata = st.text_area(
-            "Agent Metadata",
-            value=json.dumps(metadata, indent=2),
-            help="Optional metadata for the agent in JSON format",
+        catalog = _agent_metadata_catalog(metadata)
+        new_metadata = render_code_field(
+            "json",
+            json.dumps(metadata, indent=2) if metadata else "{}",
+            key=f"update_agent_metadata_{agent_id}",
+            label="Agent Metadata",
+            help="Known keys: " + ", ".join(catalog),
+            schema=_agent_metadata_schema(client),
+            completions=_agent_metadata_completions(catalog),
         )
 
         if not st.form_submit_button("Update Agent"):

@@ -30,7 +30,7 @@ CORE_EXAMPLE = (
     / "docs/plugins/plugin-ui/examples/ui.json"
 )
 
-# Copy of the canonical example in grinning-cat-core/docs/plugins/plugin-ui.
+# The ADMIN components of a plugin, as in grinning-cat-core/docs/plugins/plugin-ui/examples/ui.json.
 CANONICAL_MANIFEST: dict[str, Any] = {
     "schema": 1,
     "plugin_id": "cat_batch",
@@ -53,28 +53,6 @@ CANONICAL_MANIFEST: dict[str, Any] = {
             "permission": {"resource": "PLUGIN", "permission": "READ"},
             "order": 20,
         },
-        {
-            "id": "ingest-progress",
-            "title": "Ingest progress",
-            "icon": "⏳",
-            "destination": "instructor",
-            "module": "rita/dist/ingest-progress.js",
-            "slot": "instructor.tab",
-            "launch": {"label": "Ingest", "icon": "⏳", "mode": "panel"},
-            "cat_endpoints": ["GET /custom/cat_batch/ingest_status"],
-            "order": 10,
-        },
-        {
-            "id": "student-tools",
-            "title": "Tools",
-            "icon": "🧠",
-            "destination": "chatbot",
-            "module": "rita/dist/student-tools.js",
-            "slot": "chatbot.sidebar",
-            "launch": {"label": "Tools", "icon": "🧠", "mode": "panel"},
-            "cat_endpoints": ["GET /custom/cat_batch/student_status"],
-            "order": 10,
-        },
     ],
 }
 
@@ -89,7 +67,6 @@ def write_plugin(
     name: str = "cat_batch",
     manifest: dict[str, Any] | None = None,
     admin_modules: tuple[str, ...] | None = None,
-    rita_assets: tuple[str, ...] = (),
 ) -> Path:
     """Create a plugin directory with ``ui.json`` and its module files."""
     plugin_dir = root / name
@@ -105,11 +82,6 @@ def write_plugin(
         path = plugin_dir / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("def render(ctx):\n    return None\n", encoding="utf-8")
-
-    for relative in rita_assets:
-        path = plugin_dir / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("export function mount() {}\n", encoding="utf-8")
 
     return plugin_dir
 

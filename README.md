@@ -112,14 +112,22 @@ This section documents only the ADMIN side.
 | `GRINNING_CAT_PLUGIN_UI_REFRESH_SECONDS` | `60` | Discovery cache TTL. `0` disables the cache (useful in dev/QA). |
 | `GRINNING_CAT_PLUGIN_UI_REQUIRE_INSTALLED` | `true` | When true, a plugin must be active in CAT to be discovered. Set `false` only in dev. |
 
-### Read-only mount
+### Sharing the plugin folder with the core
 
-ADMIN only reads the plugin directories: it never writes to them. Mount the
-shared plugin folder read-only, for example in compose:
+ADMIN does not receive the plugin UI from the core over the network: it reads
+`ui.json` and the page modules from its own filesystem, and asks the core only
+which plugins are active for the selected agent. The plugin UI therefore works
+only when the ADMIN container mounts the same folder the core loads its plugins
+from (`/app/cat/plugins` in the core container). Without that mount, or with
+`GRINNING_CAT_PLUGIN_UI_DIRS` empty, ADMIN shows no plugin page and works as
+usual.
+
+ADMIN only reads the plugin directories: mount the shared folder read-only, for
+example in compose, using the same host folder or volume as the core:
 
 ```yaml
 volumes:
-  - ./data/grinning/plugins:/opt/cat-plugins:ro
+  - <core plugins folder or volume>:/opt/cat-plugins:ro
 environment:
   GRINNING_CAT_PLUGIN_UI_DIRS: /opt/cat-plugins
 ```
@@ -130,20 +138,13 @@ without a rebuild.
 
 ### Destination gating
 
-ADMIN renders two of the four destinations:
+ADMIN renders two destinations; a component with any other destination belongs
+to another host sharing the same manifest, and ADMIN skips it unchecked:
 
 - `admin_system` only when the selected agent is the `system` agent, the plugin
   is active for `system`, and the user passes `has_access(permission)`.
 - `admin_agent` only when the selected agent is not `system`, the plugin is
   active for that agent, and the user passes `has_access(permission)`.
-
-The `instructor` and `chatbot` destinations belong to RITA and are not rendered
-by ADMIN.
-
-The loader validates the `rita` capability block on those components but ignores
-it at runtime: ADMIN pages use `ctx.client` for data, not the RITA capability
-bridge. The block is accepted so a shared `ui.json` validates the same way in
-both hosts.
 
 ### Trust model
 
@@ -161,31 +162,6 @@ pytest tests/plugins_ui
 Settings fields that hold JSON or YAML render a shared code editor, and plugin
 pages can call `ctx.render_code_field(...)`. The contract lives in the core
 docs: [`#code-fields-jsonyaml`](https://github.com/Grinning-Cat-RAG/grinning-cat-core/blob/main/docs/plugins/plugin-ui/README.md#code-fields-jsonyaml).
-The link resolves once the core docs PR merges.
-
-## Batch maintenance moved to the `cat_bulk_actions` plugin
-
-Batch agent configuration (dump, diff, plan, apply, reload, restore) and ingestion reindexing now live in the [`cat_bulk_actions`](https://github.com/DEH-RAG/cat-bulk-actions) plugin. The old `scripts/batch_agent_update.py` in this repository and `scripts/reindex_ingestion.py` in the core are gone; both are replaced by the plugin's `/custom/bulk/v1/*` endpoints and by its thin operator CLIs.
-
-All routes live under `/custom/bulk/v1` (`/dump`, `/diff`, `/plan`, `/apply`, `/reload`, `/restore`, `/reingest`, `/jobs`, `/job`, `/job/cancel`) and require `AuthResource.SYSTEM` credentials. Long-running actions run as durable jobs, and every write needs a confirmed plan token; the plugin README documents the error model and the plan/confirm/idempotency flow.
-
-The same operations are available inside a running container through the plugin's scripts directory (not executable, so call the interpreter):
-
-```bash
-# batch agent configuration: dry run by default, exit 2 without --yes
-docker exec <container> python /app/cat/plugins/cat_bulk_actions/scripts/batch_agent_update.py \
-  --agent <substring> --metadata label=production
-
-# ingestion reindexing: dry run by default, exit 2 without --yes
-docker exec <container> python /app/cat/plugins/cat_bulk_actions/scripts/reindex_ingestion.py \
-  --agent <id|substring> --all
-```
-
-The flags are unchanged: selection by `--agent`/`--all`/`--exclude`, `--patch` YAML files, `--set`, `--plugin`, `--metadata`, `--dump`/`--diff`, `--restore`, `--reload-dir`, `--backup-out`, `--allow-system-wide` and `--max-workers`, with the same exit codes (0 = every operation succeeded, 1 = at least one failed, 2 = dry run, abort or usage error).
-
-### Migration
-
-An existing ADMIN dump stays valid: the YAML grammar and the `# agent-id:` header are unchanged, so it reloads through the plugin's `/reload` endpoint or the in-container CLI. Secrets are still omitted unless you ask for them, and omitted fields are preserved on reload because patches merge into the live configuration. Replace any old `scripts/batch_agent_update.py` invocation with the plugin CLI above or the matching endpoint; this repository ships no batch scripts anymore.
 
 ## Contributing
 

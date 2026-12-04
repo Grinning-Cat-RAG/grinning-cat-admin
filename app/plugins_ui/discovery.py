@@ -7,8 +7,7 @@ them by destination:
 * ``admin_system`` components exist only for the ``system`` agent and only when
   the plugin is active for ``system``;
 * ``admin_agent`` components exist only for a real agent and only when the
-  plugin is active for that agent;
-* ``instructor`` and ``chatbot`` components are never returned here.
+  plugin is active for that agent.
 
 Plugin modules are never imported during discovery.
 """
@@ -121,9 +120,7 @@ def _active_plugin_ids(
 def _destination_allowed(destination: str, agent_id: str) -> bool:
     if destination == "admin_system":
         return agent_id == DEFAULT_SYSTEM_KEY
-    if destination == "admin_agent":
-        return agent_id != DEFAULT_SYSTEM_KEY
-    return False
+    return agent_id != DEFAULT_SYSTEM_KEY  # admin_agent: the manifest admits only the two ADMIN destinations
 
 
 def _scan_directory(
@@ -182,6 +179,11 @@ def _discover_uncached(
     require_installed: bool,
     client: Any | None,
 ) -> list[AdminComponent]:
+    dirs = [directory for directory in dirs if directory.is_dir()]
+    if not dirs:
+        # no plugin UI directory (the default): nothing to discover, so CAT is not asked for its plugins
+        return []
+
     cat_available, active_ids = _active_plugin_ids(agent_id, require_installed, client)
     if not cat_available:
         return []
@@ -189,8 +191,6 @@ def _discover_uncached(
     seen_plugins: set[str] = set()
     components: list[AdminComponent] = []
     for directory in dirs:
-        if not directory.is_dir():
-            continue
         components.extend(
             _scan_directory(directory, agent_id, active_ids, seen_plugins)
         )

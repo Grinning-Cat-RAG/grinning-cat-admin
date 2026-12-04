@@ -71,10 +71,10 @@ def test_per_agent_toggle_invalidates_the_registry_immediately(
     """The toggle path must drop the cache, so a plugin removed from disk
     disappears at once instead of after the TTL."""
     registry = _registry(plugin_root, fake_client)
-    assert len(registry.entries("rita-x")) == 1
+    assert len(registry.entries("agent-x")) == 1
     monkeypatch.setattr(plugin_registry, "_default_registry", registry)
 
-    session_state.update({"agent_id": "rita-x"})
+    session_state.update({"agent_id": "agent-x"})
     _stub_layout(monkeypatch)
     monkeypatch.setattr(plugins, "get_settings", lambda *a, **k: ({}, {}))
     monkeypatch.setattr(plugins, "show_overlay_spinner", lambda *a, **k: _Spinner())
@@ -107,8 +107,8 @@ def test_per_agent_toggle_invalidates_the_registry_immediately(
 
     plugins.manage_plugin.__wrapped__("cat_batch", [])
 
-    assert toggled == [("cat_batch", "rita-x")]
-    assert registry.entries("rita-x") == []
+    assert toggled == [("cat_batch", "agent-x")]
+    assert registry.entries("agent-x") == []
 
 
 def test_system_manage_uses_admin_endpoints(monkeypatch, session_state) -> None:

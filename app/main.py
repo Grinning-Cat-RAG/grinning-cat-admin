@@ -339,11 +339,7 @@ def _plugin_ui_menu_group(
         if entry.page_key in failed:
             continue
         permission = entry.permission
-        allowed = (
-            has_access(permission.resource, permission.permission, cookie_me)
-            if permission is not None
-            else True
-        )
+        allowed = has_access(permission.resource, permission.permission, cookie_me)
         label = entry.label
         if label in group:
             # two plugins may ship the same title: keep both buttons distinct
@@ -647,9 +643,7 @@ def _render_plugin_page(page_key: str, cookie_me: dict[str, object] | None) -> b
         )
         if entry is None:
             return False
-        if entry.permission is not None and not has_access(
-            entry.permission.resource, entry.permission.permission, cookie_me
-        ):
+        if not has_access(entry.permission.resource, entry.permission.permission, cookie_me):
             return False
 
         from app.plugins_ui.context import build_context

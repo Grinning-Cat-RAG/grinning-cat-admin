@@ -25,7 +25,7 @@ class PluginPageContext:
     client: Any
     agent_id: str
     me: dict | None
-    user: dict | None
+    user: dict | None  # the logged-in user's record for ``agent_id``, None when the user has none there
     has_access: Callable[..., bool]
     render_json_form: Callable[..., dict]
     render_code_field: Callable[..., str]
@@ -59,8 +59,12 @@ def build_context(
     if client is None:
         client = GrinningCatClient(build_client_configuration())
 
-    user = me.get("user") if isinstance(me, dict) else None
     cookie_me = me if isinstance(me, dict) else {}
+    # the logged-in user's record (id, permissions) for the selected agent: /auth/me lists one per agent
+    user = next(
+        (agent.get("user") for agent in cookie_me.get("agents") or [] if agent.get("agent_name") == agent_id),
+        None,
+    )
     return PluginPageContext(
         plugin_id=entry.plugin_id,
         component_id=entry.component_id,

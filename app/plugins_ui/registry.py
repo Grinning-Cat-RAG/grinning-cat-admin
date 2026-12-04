@@ -34,7 +34,7 @@ class AdminEntry:
     page_key: str
     label: str
     icon: str
-    permission: Permission | None
+    permission: Permission
     plugin_id: str
     component_id: str
     module_path: Path

@@ -29,9 +29,18 @@ def test_build_context_fields(plugin_root: Path, fake_client) -> None:
     import app.code_fields
     import app.utils
 
-    me = {"user": {"id": 7}, "agents": []}
+    # the shape ``build_me_data`` builds from /auth/me: the user lives under each agent
+    me = {
+        "username": "admin", "id": "u-1", "exp": 0,
+        "agents": [
+            {"agent_name": "system", "user": {"id": "u-1", "permissions": {"SYSTEM": ["READ"]}}},
+            {"agent_name": "agent_a", "user": {"id": "u-2", "permissions": {"PLUGIN": ["READ"]}}},
+        ],
+    }
 
     ctx = build_context(_entry(plugin_root), "system", me, client=fake_client)
+    other = build_context(_entry(plugin_root), "agent_a", me, client=fake_client)
+    unknown = build_context(_entry(plugin_root), "agent_b", me, client=fake_client)
 
     assert ctx.plugin_id == "cat_batch"
     assert ctx.component_id == "batch-update"
@@ -39,7 +48,9 @@ def test_build_context_fields(plugin_root: Path, fake_client) -> None:
     assert ctx.client is fake_client
     assert ctx.agent_id == "system"
     assert ctx.me is me
-    assert ctx.user == {"id": 7}
+    assert ctx.user == {"id": "u-1", "permissions": {"SYSTEM": ["READ"]}}
+    assert other.user == {"id": "u-2", "permissions": {"PLUGIN": ["READ"]}}
+    assert unknown.user is None
     assert callable(ctx.has_access)
     assert ctx.render_json_form is app.utils.render_json_form
     assert ctx.render_code_field is app.code_fields.render_code_field
@@ -97,7 +108,7 @@ def test_context_has_access_is_bound_to_the_logged_in_user(
         return True
 
     monkeypatch.setattr(app.utils, "has_access", fake_has_access)
-    me = {"user": {"id": 7}, "agents": []}
+    me = {"username": "admin", "id": "u-1", "agents": []}
 
     ctx = build_context(_entry(plugin_root), "system", me, client=fake_client)
 

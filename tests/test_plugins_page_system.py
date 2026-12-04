@@ -94,7 +94,7 @@ def test_list_plugins_uses_the_system_endpoint_when_agent_is_system(
 def test_list_plugins_uses_the_per_agent_endpoint_for_a_real_agent(
     monkeypatch, session_state
 ):
-    client, errors = _run_list(monkeypatch, session_state, "rita-x")
+    client, errors = _run_list(monkeypatch, session_state, "agent-x")
 
     assert client.plugins.calls
     assert client.admins.calls == []

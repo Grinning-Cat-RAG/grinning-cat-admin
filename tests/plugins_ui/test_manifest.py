@@ -29,12 +29,9 @@ def test_load_manifest_accepts_canonical_example(plugin_root: Path) -> None:
 
     assert manifest.plugin_id == "cat_batch"
     assert manifest.schema_version == 1
-    assert len(manifest.components) == 4
     assert sorted(component.destination for component in manifest.components) == [
         "admin_agent",
         "admin_system",
-        "chatbot",
-        "instructor",
     ]
 
 
@@ -45,15 +42,15 @@ def test_load_manifest_accepts_core_examples_file(
     plugin_dir = tmp_path / data["plugin_id"]
     plugin_dir.mkdir()
     (plugin_dir / "ui.json").write_bytes(core_example_path.read_bytes())
-    for relative in ("admin/pages/batch_update.py", "admin/pages/agent_tools.py"):
-        path = plugin_dir / relative
+    for component in data["components"]:  # the modules the example declares
+        path = plugin_dir / component["module"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("def render(ctx):\n    return None\n", encoding="utf-8")
 
     manifest = load_manifest(plugin_dir)
 
     assert manifest.plugin_id == data["plugin_id"]
-    assert len(manifest.components) == 4
+    assert [c.id for c in manifest.components] == [c["id"] for c in data["components"]]
 
 
 def test_load_manifest_rejects_traversal_module(
@@ -105,23 +102,36 @@ def test_load_manifest_rejects_unknown_component_key(
         load_manifest(tmp_path / "cat_batch")
 
 
-def test_load_manifest_rejects_widget_destination(
+def test_load_manifest_ignores_the_components_of_other_hosts(
     tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
 ) -> None:
-    _component(canonical_manifest, "batch-update")["destination"] = "widget"
+    """A manifest shared with another host keeps its ADMIN pages: the other host's components are skipped unchecked."""
+    canonical_manifest["components"] += [
+        {"id": "teacher-panel", "destination": "instructor", "module": "web/dist/panel.js", "slot": "instructor.tab",
+         "launch": {"label": "Open"}, "rita": {"read": ["lti.context"]}},
+        {"id": "batch-update", "destination": "widget", "anything": {"nested": True}},  # same id, another host
+    ]
     make_plugin(tmp_path, manifest=canonical_manifest)
 
-    with pytest.raises(PluginUiError, match="destination"):
-        load_manifest(tmp_path / "cat_batch")
+    manifest = load_manifest(tmp_path / "cat_batch")
+
+    assert [(c.id, c.destination) for c in manifest.components] == [
+        ("batch-update", "admin_system"), ("agent-tools", "admin_agent"),
+    ]
 
 
-def test_load_manifest_rejects_instructor_with_py_module(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
+@pytest.mark.parametrize("component", [
+    {"id": "no-destination", "title": "T", "module": "admin/pages/batch_update.py"},
+    {"id": "not-a-string", "destination": 42},
+    "not an object",
+])
+def test_load_manifest_rejects_a_component_whose_host_is_unknown(
+    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any], component: Any
 ) -> None:
-    _component(canonical_manifest, "ingest-progress")["module"] = "admin/pages/ingest.py"
+    canonical_manifest["components"].append(component)
     make_plugin(tmp_path, manifest=canonical_manifest)
 
-    with pytest.raises(PluginUiError, match=r"\.js or \.mjs"):
+    with pytest.raises(PluginUiError):
         load_manifest(tmp_path / "cat_batch")
 
 
@@ -198,175 +208,25 @@ def test_load_manifest_rejects_admin_without_permission(
     del _component(canonical_manifest, "batch-update")["permission"]
     make_plugin(tmp_path, manifest=canonical_manifest)
 
-    with pytest.raises(PluginUiError, match="permission is required"):
+    with pytest.raises(PluginUiError, match="permission"):
         load_manifest(tmp_path / "cat_batch")
 
 
-def test_load_manifest_rejects_admin_with_slot(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
+@pytest.mark.parametrize("key, value", [
+    ("slot", "instructor.tab"),
+    ("cat_endpoints", []),
+    ("launch", {"label": "Open", "icon": "🧪", "mode": "panel"}),
+    ("rita", {"read": ["lti.context"]}),
+])
+def test_load_manifest_rejects_keys_of_other_hosts_on_an_admin_component(
+    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any], key: str, value: Any
 ) -> None:
-    _component(canonical_manifest, "batch-update")["slot"] = "instructor.tab"
+    """An ADMIN component is validated strictly: a key the ADMIN contract does not define is rejected."""
+    _component(canonical_manifest, "batch-update")[key] = value
     make_plugin(tmp_path, manifest=canonical_manifest)
 
-    with pytest.raises(PluginUiError, match="slot is forbidden"):
+    with pytest.raises(PluginUiError, match=key):
         load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_admin_with_cat_endpoints(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "batch-update")["cat_endpoints"] = []
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="cat_endpoints is forbidden"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_admin_with_launch(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "batch-update")["launch"] = {
-        "label": "Open",
-        "icon": "🧪",
-        "mode": "panel",
-    }
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="launch is forbidden"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_rita_without_launch(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    del _component(canonical_manifest, "ingest-progress")["launch"]
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="launch is required"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_rita_without_cat_endpoints(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    del _component(canonical_manifest, "ingest-progress")["cat_endpoints"]
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="cat_endpoints is required"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_rita_with_permission(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["permission"] = {
-        "resource": "PLUGIN",
-        "permission": "READ",
-    }
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="permission is forbidden"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_accepts_rita_capabilities(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["rita"] = {
-        "read": ["lti.context", "plugin.settings"],
-        "write": ["plugin.settings.update"],
-    }
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    manifest = load_manifest(tmp_path / "cat_batch")
-
-    component = next(item for item in manifest.components if item.id == "ingest-progress")
-    assert component.rita is not None
-    assert component.rita.read == ["lti.context", "plugin.settings"]
-    assert component.rita.write == ["plugin.settings.update"]
-
-
-def test_load_manifest_rejects_rita_on_admin_component(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "batch-update")["rita"] = {"read": ["lti.context"]}
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="rita is forbidden"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_invalid_rita_capability_name(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["rita"] = {"read": ["Bad-Name"]}
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="should match pattern"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_too_many_rita_capabilities(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["rita"] = {
-        "read": [f"capability.{index}" for index in range(21)]
-    }
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="at most 20"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_rejects_slot_of_another_destination(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["slot"] = "chatbot.sidebar"
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError, match="not valid for destination"):
-        load_manifest(tmp_path / "cat_batch")
-
-
-@pytest.mark.parametrize(
-    "endpoint",
-    [
-        "DELETE /custom/x",
-        "GET custom/x",
-        "GET",
-        "GET /custom/x?y=1",
-        "GET /custom/x#frag",
-        "GET /custom//x",
-        "GET /custom/../x",
-        "GET http://evil/x",
-        "GET /custom/x*y",
-        "GET /custom/x\r\nHost: evil",
-        "GET /custom/x ",
-        "GET " + "/a" * 300,
-    ],
-)
-def test_load_manifest_rejects_bad_endpoint(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any], endpoint: str
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["cat_endpoints"] = [endpoint]
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    with pytest.raises(PluginUiError):
-        load_manifest(tmp_path / "cat_batch")
-
-
-def test_load_manifest_accepts_empty_cat_endpoints(
-    tmp_path: Path, make_plugin, canonical_manifest: dict[str, Any]
-) -> None:
-    _component(canonical_manifest, "ingest-progress")["cat_endpoints"] = []
-    make_plugin(tmp_path, manifest=canonical_manifest)
-
-    manifest = load_manifest(tmp_path / "cat_batch")
-
-    component = next(
-        item for item in manifest.components if item.id == "ingest-progress"
-    )
-    assert component.cat_endpoints == []
 
 
 def test_load_manifest_rejects_missing_ui_json(tmp_path: Path) -> None:
